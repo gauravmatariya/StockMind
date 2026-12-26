@@ -227,9 +227,20 @@ async function main() {
 
     await page.goto(PROD_URL, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: /What should you reorder this week\?/i }).waitFor();
+    await page.getByRole('button', { name: /Tight Cash/i }).click();
+    await page.getByRole('button', { name: /Naive Period Sum/i }).click();
+    await page.getByRole('button', { name: /Daily Ledger \(StockMind\)/i }).click();
+    await page.getByRole('button', { name: /How does StockMind handle DD\/MM\/YYYY/i }).click();
     await page.getByRole('button', { name: /Explore sample store/i }).click();
     await page.waitForURL('**/sample/overview');
     await page.getByText('Action required before approval').waitFor({ timeout: 25000 });
+
+    // Quick Prompts (Ctrl+K) navigation to /sample/planner?budget=120000
+    await page.keyboard.press('Control+k');
+    await page.getByPlaceholder(/Ask a replenishment question/i).fill('120000');
+    await page.getByText(/weekly cash budget drops/i).first().click();
+    await page.waitForURL('**/sample/planner?budget=120000**', { timeout: 15000 });
+    await page.getByText(/Order Recommendations/i).waitFor({ timeout: 20000 });
 
     // Deep link to SKU detail
     await page.goto(`${PROD_URL}/sample/inventory/KM-TEA-250`, { waitUntil: 'networkidle' });
@@ -338,7 +349,7 @@ async function main() {
       await authPage.getByRole('button', { name: /Preview rows & validation/i }).click();
       await authPage.getByRole('button', { name: /Commit accepted rows/i }).waitFor({ timeout: 30000 });
       await authPage.getByRole('button', { name: /Commit accepted rows/i }).click();
-      await authPage.getByText(/Committed \d+ rows/i).waitFor({ timeout: 45000 });
+      await authPage.getByText(/Committed \d+ rows/i).first().waitFor({ timeout: 45000 });
       console.log(`[STAGE] Finished import: ${datasetLabel}`);
     };
 
