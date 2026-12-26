@@ -1,0 +1,12 @@
+{
+  "name": "stockmind-e2e-audit",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "audit": "node run_playwright_audit.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.52.0"
+  }
+}

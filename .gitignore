@@ -1,0 +1,40 @@
+# Environments & Secrets
+.env
+.env.*
+!.env.example
+.vercel/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+playwright-report/
+test-results/
+
+# Local data / caches / logs
+*.db
+*.sqlite
+*.log
+.DS_Store
+Thumbs.db
+data/downloads/
+tmp/
+
+.vercel
+.env*

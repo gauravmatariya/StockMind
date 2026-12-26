@@ -1,0 +1,5 @@
+po_number,po_line_ref,supplier_code,location_code,sku,order_date,expected_arrival_date,ordered_qty,received_qty,cancelled_qty,already_in_stock_qty,unit,unit_conversion_factor,unit_cost_minor,currency,confirmed
+PO-BHE-2026-01,1,SUP-POLYCAB,DEL-WH1,00412,02/07/2026,08/07/2026,100,40,10,0,coil,1,145000,INR,true
+PO-BHE-2026-02,1,SUP-SCHNEIDER,PNQ-WH2,ELEC-MCB-32A,01/07/2026,10/07/2026,80,30,0,10,unit,1,42000,INR,true
+PO-BHE-2026-03,1,SUP-HAVELLS,DEL-WH1,ELEC-LED-18W,03/07/2026,05/08/2026,60,0,0,0,unit,1,18500,INR,true
+PO-BHE-2026-04,1,SUP-HILTI,DEL-WH1,HW-ANCHOR-M10,04/07/2026,09/07/2026,40,0,0,0,box,1,95000,INR,false

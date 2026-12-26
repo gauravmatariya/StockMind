@@ -1,0 +1,42 @@
+[project]
+name = "stockmind-backend"
+version = "0.1.0"
+description = "StockMind AI Inventory Intelligence — Forecasting, Replenishment & Optimization API"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.34.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "python-multipart>=0.0.20",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14.0",
+    "psycopg[binary]>=3.2.0",
+    "PyJWT[cryptography]>=2.10.0",
+    "cryptography>=44.0.0",
+    "httpx>=0.28.0",
+    "supabase>=2.12.0",
+    "numpy>=2.0.0",
+    "pandas>=2.2.0",
+    "statsmodels>=0.14.4",
+    "highspy>=1.9.0",
+    "holidays>=0.66",
+    "openpyxl>=3.1.5",
+    "reportlab>=4.2.0",
+]
+
+[tool.vercel]
+entrypoint = "main.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]
