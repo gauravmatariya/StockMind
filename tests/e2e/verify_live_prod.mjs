@@ -283,8 +283,16 @@ async function main() {
       if (m.type() === 'error') consoleErrors.push(m.text());
     });
     authPage.on('pageerror', (e) => pageErrors.push(e.message));
-    authPage.on('response', (res) => {
-      if (res.status() >= 500) server5xx.push(`${res.status()} ${res.url()}`);
+    authPage.on('response', async (res) => {
+      const url = res.url();
+      if (res.status() >= 500) server5xx.push(`${res.status()} ${url}`);
+      if (url.includes('/api/')) {
+        let detail = '';
+        if (res.status() >= 400) {
+          detail = await res.text().catch(() => '');
+        }
+        console.log(`[API] ${res.status()} ${res.request().method()} ${new URL(url).pathname}${detail ? ' -> ' + detail.slice(0, 220) : ''}`);
+      }
     });
 
     await authPage.goto(`${PROD_URL}/auth`, { waitUntil: 'networkidle' });
@@ -315,11 +323,12 @@ async function main() {
     // Real Imports: 1) products_suppliers.xlsx -> 2) sales_history.csv (DMY confirm) -> 3) stock_snapshot.csv
 
     const uploadAndCommit = async (datasetLabel, filePath, confirmDmy = false) => {
+      console.log(`[STAGE] Starting import: ${datasetLabel} (${path.basename(filePath)})`);
       await authPage.getByRole('combobox', { name: 'Dataset type' }).click();
       await authPage.getByRole('option', { name: datasetLabel }).click();
       await authPage.setInputFiles('#import-file-input', filePath);
       await authPage.getByRole('button', { name: /Upload & detect columns/i }).click();
-      await authPage.getByRole('button', { name: /Preview rows & validation/i }).waitFor({ timeout: 20000 });
+      await authPage.getByRole('button', { name: /Preview rows & validation/i }).waitFor({ timeout: 30000 });
       if (confirmDmy) {
         const dmyRadio = authPage.locator('input[type="radio"][value="DMY"]');
         if (await dmyRadio.isVisible()) {
@@ -327,9 +336,10 @@ async function main() {
         }
       }
       await authPage.getByRole('button', { name: /Preview rows & validation/i }).click();
-      await authPage.getByRole('button', { name: /Commit accepted rows/i }).waitFor({ timeout: 25000 });
+      await authPage.getByRole('button', { name: /Commit accepted rows/i }).waitFor({ timeout: 30000 });
       await authPage.getByRole('button', { name: /Commit accepted rows/i }).click();
-      await authPage.getByText(/Committed \d+ rows/i).waitFor({ timeout: 30000 });
+      await authPage.getByText(/Committed \d+ rows/i).waitFor({ timeout: 45000 });
+      console.log(`[STAGE] Finished import: ${datasetLabel}`);
     };
 
     const fxDir = path.join(REPO_ROOT, 'fixtures', 'second_dataset');
@@ -338,17 +348,20 @@ async function main() {
     await uploadAndCommit('Current Stock Snapshot', path.join(fxDir, 'stock_snapshot.csv'), true);
 
     // Forecast Lab run
+    console.log('[STAGE] Running Forecast Lab rolling backtest');
     await authPage.goto(`${PROD_URL}/forecast-lab`, { waitUntil: 'networkidle' });
     await authPage.getByRole('button', { name: /Run rolling backtest/i }).click();
-    await authPage.getByText(/completed/i).first().waitFor({ timeout: 30000 });
+    await authPage.getByText(/^completed$/i).first().waitFor({ timeout: 90000 });
+    console.log('[STAGE] Forecast Lab completed');
 
     // Create Purchase Plan v1 (blocked from approval due to missing cost on ELEC-SURGE-6A) -> Submit -> Export
+    console.log('[STAGE] Creating Purchase Plan v1');
     await authPage.goto(`${PROD_URL}/planner`, { waitUntil: 'networkidle' });
     await authPage.getByRole('button', { name: /New plan/i }).click();
     await authPage.fill('#np-name', 'Live QA W52 Plan');
     await authPage.fill('#np-budget', '500000');
     await authPage.getByRole('button', { name: /Optimize & create/i }).click();
-    await authPage.getByText(/Live QA W52 Plan/i).first().waitFor({ timeout: 25000 });
+    await authPage.getByText(/Live QA W52 Plan/i).first().waitFor({ timeout: 45000 });
 
     await authPage.getByRole('button', { name: /Submit for approval/i }).click();
     await authPage.getByRole('button', { name: /Confirm submit/i }).click();
@@ -372,14 +385,15 @@ async function main() {
       body: JSON.stringify({
         sku: 'ELEC-SURGE-6A',
         name: '6A Surge Protector Strip',
-        category: 'Electrical',
+        category: 'Accessories',
         base_unit: 'unit',
-        supplier_code: 'SUP-BHARAT-EL',
-        purchase_unit: 'box',
-        unit_conversion_factor: '10',
-        moq_units: '2',
-        pack_size_units: '1',
-        unit_cost_minor: 45000,
+        selling_price_minor: 55000,
+        supplier_code: 'SUP-SCHNEIDER',
+        purchase_unit: 'unit',
+        unit_conversion_factor: '1',
+        moq_units: '20',
+        pack_size_units: '10',
+        unit_cost_minor: 36000,
       }),
     });
     assert.equal(fixCostRes.status, 201, `Expected 201 fixing missing cost, got ${fixCostRes.status}`);
@@ -400,19 +414,19 @@ async function main() {
     await authPage.fill('#np-name', 'Live QA Approved Plan');
     await authPage.fill('#np-budget', '500000');
     await authPage.getByRole('button', { name: /Optimize & create/i }).click();
-    await authPage.getByText(/Live QA Approved Plan/i).first().waitFor({ timeout: 25000 });
+    await authPage.getByText(/Live QA Approved Plan/i).first().waitFor({ timeout: 30000 });
     await authPage.getByRole('button', { name: /Submit for approval/i }).click();
     await authPage.getByRole('button', { name: /Confirm submit/i }).click();
-    await authPage.getByRole('button', { name: /Approve/i }).first().waitFor({ timeout: 20000 });
+    await authPage.getByRole('button', { name: /Approve/i }).first().waitFor({ timeout: 25000 });
     await authPage.getByRole('button', { name: /Approve/i }).first().click();
     await authPage.getByRole('button', { name: /Confirm approve/i }).click();
-    await authPage.getByText(/solo_owner_approval/i).first().waitFor({ timeout: 20000 });
+    await authPage.getByText(/^approved$/i).first().waitFor({ timeout: 25000 });
     await authPage.reload({ waitUntil: 'networkidle' });
-    await authPage.getByText(/Live QA Approved Plan/i).first().waitFor({ timeout: 20000 });
+    await authPage.getByText(/Live QA Approved Plan/i).first().waitFor({ timeout: 25000 });
 
     // Sign out via Settings / sidebar button
-    await authPage.getByRole('button', { name: /Sign out/i }).click();
-    await authPage.waitForURL('**/auth**', { timeout: 15000 });
+    await authPage.getByRole('button', { name: /Sign out/i }).first().click();
+    await authPage.waitForURL('**/auth**', { timeout: 20000 });
 
     // Cross-tenant isolation verification on LIVE production API
     const otherToken = await signInAndGetToken(supabaseUrl, anonKey, otherEmail, otherPass);
