@@ -270,9 +270,101 @@ def persist_sku_forecast_chunk(
     pairs_chunk: list[tuple[Product, Location]],
 ) -> int:
     """Run `forecast_sku` for a chunk of `(Product, Location)` pairs idempotently."""
+    # Preload org forecast inputs & existing predictions once per chunk (avoids N+1 over remote Postgres)
+    all_lines = list(
+        db.scalars(
+            select(OrderLine)
+            .where(OrderLine.org_id == org.id, OrderLine.is_reversed.is_(False))
+            .order_by(OrderLine.sale_date.asc())
+        ).all()
+    )
+    all_returns = list(
+        db.scalars(
+            select(Return).where(Return.org_id == org.id, Return.is_reversed.is_(False))
+        ).all()
+    )
+    all_policies = list(
+        db.scalars(select(StockPolicy).where(StockPolicy.org_id == org.id)).all()
+    )
+    existing_pred_keys: set[tuple[uuid.UUID, uuid.UUID, date]] = {
+        (pid, lid, td)
+        for pid, lid, td in db.execute(
+            select(
+                ForecastPrediction.product_id,
+                ForecastPrediction.location_id,
+                ForecastPrediction.target_date,
+            ).where(ForecastPrediction.org_id == org.id, ForecastPrediction.run_id == run.id)
+        ).all()
+    }
+    existing_bt_keys: set[tuple[str, str, int]] = {
+        (mn, seg, hd)
+        for mn, seg, hd in db.execute(
+            select(
+                BacktestMetric.model_name,
+                BacktestMetric.demand_segment,
+                BacktestMetric.horizon_days,
+            ).where(BacktestMetric.org_id == org.id, BacktestMetric.run_id == run.id)
+        ).all()
+    }
+
+    lines_by_pair: dict[tuple[uuid.UUID, uuid.UUID], list[OrderLine]] = {}
+    for ol in all_lines:
+        lines_by_pair.setdefault((ol.product_id, ol.location_id), []).append(ol)
+    returns_by_pair: dict[tuple[uuid.UUID, uuid.UUID], list[Return]] = {}
+    for ret in all_returns:
+        returns_by_pair.setdefault((ret.product_id, ret.location_id), []).append(ret)
+    policy_by_pair: dict[tuple[uuid.UUID, uuid.UUID], StockPolicy] = {
+        (p.product_id, p.location_id): p for p in all_policies
+    }
+
+    new_objects: list[Any] = []
     saved = 0
     for prod, loc in pairs_chunk:
-        f_input = _build_forecast_input_for_pair(db, org, prod, loc)
+        pair_key = (prod.id, loc.id)
+        policy = policy_by_pair.get(pair_key)
+        obs: list[SalesObservation] = [
+            SalesObservation(
+                business_date=ol.sale_date,
+                quantity=Decimal(ol.quantity),
+                unit=prod.base_unit,
+                status=ol.status,
+                is_promo=ol.is_promo,
+                stockout_censored=ol.stockout_censored,
+            )
+            for ol in lines_by_pair.get(pair_key, [])
+        ]
+        for ret in returns_by_pair.get(pair_key, []):
+            obs.append(
+                SalesObservation(
+                    business_date=ret.return_date,
+                    quantity=Decimal(ret.quantity),
+                    unit=prod.base_unit,
+                    status="returned",
+                )
+            )
+        future_promos: list[date] = []
+        if policy and policy.promo_dates_json:
+            for d_str in policy.promo_dates_json:
+                try:
+                    future_promos.append(date.fromisoformat(str(d_str)))
+                except ValueError:
+                    continue
+
+        f_input = ForecastSkuInput(
+            sku=prod.sku,
+            location_code=loc.code,
+            category=prod.category,
+            base_unit=prod.base_unit,
+            status=prod.status,
+            observations=obs,
+            manual_daily_forecast=(
+                Decimal(policy.manual_daily_forecast)
+                if policy and policy.manual_daily_forecast is not None
+                else None
+            ),
+            promo_uplift_pct=Decimal(policy.promo_uplift_pct) if policy else _ZERO,
+            future_promo_dates=future_promos,
+        )
         try:
             res: SkuForecastResult = forecast_sku(
                 f_input,
@@ -286,20 +378,12 @@ def persist_sku_forecast_chunk(
         except StockMindDomainError as exc:
             raise AppError(422, exc.code, str(exc)) from exc
 
-        existing_dates = set(
-            db.scalars(
-                select(ForecastPrediction.target_date).where(
-                    ForecastPrediction.org_id == org.id,
-                    ForecastPrediction.run_id == run.id,
-                    ForecastPrediction.product_id == prod.id,
-                    ForecastPrediction.location_id == loc.id,
-                )
-            ).all()
-        )
         for pt in res.points:
-            if pt.target_date in existing_dates:
+            p_key = (prod.id, loc.id, pt.target_date)
+            if p_key in existing_pred_keys:
                 continue
-            db.add(
+            existing_pred_keys.add(p_key)
+            new_objects.append(
                 ForecastPrediction(
                     org_id=org.id,
                     run_id=run.id,
@@ -320,17 +404,10 @@ def persist_sku_forecast_chunk(
             saved += 1
 
         for bt in res.backtest_metrics:
-            exists_bt = db.scalar(
-                select(BacktestMetric.id).where(
-                    BacktestMetric.org_id == org.id,
-                    BacktestMetric.run_id == run.id,
-                    BacktestMetric.model_name == bt.model_name,
-                    BacktestMetric.demand_segment == bt.demand_segment.value,
-                    BacktestMetric.horizon_days == bt.horizon_days,
-                )
-            )
-            if exists_bt is None:
-                db.add(
+            bt_key = (bt.model_name, bt.demand_segment.value, bt.horizon_days)
+            if bt_key not in existing_bt_keys:
+                existing_bt_keys.add(bt_key)
+                new_objects.append(
                     BacktestMetric(
                         org_id=org.id,
                         run_id=run.id,
@@ -362,6 +439,8 @@ def persist_sku_forecast_chunk(
                         sim_cash_required_minor=bt.sim_cash_required_minor,
                     )
                 )
+    if new_objects:
+        db.add_all(new_objects)
     return saved
 
 
@@ -479,6 +558,96 @@ def _build_replenishment_inputs(
         .order_by(ForecastRun.created_at.desc())
     )
 
+    # Batch-preload snapshots, supplier links, policies, forecasts, backorders & open POs
+    latest_snaps: dict[tuple[uuid.UUID, uuid.UUID], StockSnapshot] = {}
+    for s in db.scalars(
+        select(StockSnapshot)
+        .where(StockSnapshot.org_id == org.id, StockSnapshot.is_reversed.is_(False))
+        .order_by(StockSnapshot.as_of_at.desc())
+    ).all():
+        latest_snaps.setdefault((s.product_id, s.location_id), s)
+
+    primary_sp_by_prod: dict[uuid.UUID, SupplierProduct] = {}
+    for link in db.scalars(
+        select(SupplierProduct)
+        .where(SupplierProduct.org_id == org.id)
+        .order_by(SupplierProduct.is_primary.desc())
+    ).all():
+        primary_sp_by_prod.setdefault(link.product_id, link)
+
+    policy_by_pair: dict[tuple[uuid.UUID, uuid.UUID], StockPolicy] = {
+        (p.product_id, p.location_id): p
+        for p in db.scalars(select(StockPolicy).where(StockPolicy.org_id == org.id)).all()
+    }
+
+    preds_by_pair: dict[tuple[uuid.UUID, uuid.UUID], list[ForecastPrediction]] = {}
+    if latest_fc_run is not None:
+        for pr in db.scalars(
+            select(ForecastPrediction)
+            .where(
+                ForecastPrediction.org_id == org.id,
+                ForecastPrediction.run_id == latest_fc_run.id,
+            )
+            .order_by(ForecastPrediction.target_date.asc())
+        ).all():
+            preds_by_pair.setdefault((pr.product_id, pr.location_id), []).append(pr)
+
+    bo_by_pair: dict[tuple[uuid.UUID, uuid.UUID], Decimal] = {}
+    for bo in db.scalars(
+        select(Backorder).where(
+            Backorder.org_id == org.id,
+            Backorder.status == "open",
+            Backorder.is_reserved.is_(False),
+        )
+    ).all():
+        key = (bo.product_id, bo.location_id)
+        bo_by_pair[key] = bo_by_pair.get(key, _ZERO) + Decimal(bo.quantity)
+
+    inbound_by_pair: dict[tuple[uuid.UUID, uuid.UUID], list[InboundLine]] = {}
+    for pol, po in db.execute(
+        select(POLine, PurchaseOrder)
+        .join(PurchaseOrder, PurchaseOrder.id == POLine.purchase_order_id)
+        .where(
+            POLine.org_id == org.id,
+            POLine.is_reversed.is_(False),
+            PurchaseOrder.is_reversed.is_(False),
+            PurchaseOrder.status.in_(["draft", "confirmed", "partially_received"]),
+        )
+    ).all():
+        extra = (
+            supplier_delay_days
+            if (delayed_sup_id is None or po.supplier_id == delayed_sup_id)
+            else 0
+        )
+        inbound_by_pair.setdefault((pol.product_id, po.location_id), []).append(
+            InboundLine(
+                po_number=po.po_number,
+                po_line_ref=pol.po_line_ref,
+                ordered_qty=Decimal(pol.ordered_qty),
+                received_qty=Decimal(pol.received_qty),
+                cancelled_qty=Decimal(pol.cancelled_qty),
+                already_in_stock_qty=Decimal(pol.already_in_stock_qty),
+                expected_arrival_date=pol.expected_arrival_date + timedelta(days=extra),
+                confirmed=bool(pol.is_confirmed),
+                unit=pol.unit,
+                unit_conversion_factor=Decimal(pol.unit_conversion_factor),
+            )
+        )
+
+    lines_by_pair: dict[tuple[uuid.UUID, uuid.UUID], list[OrderLine]] = {}
+    returns_by_pair: dict[tuple[uuid.UUID, uuid.UUID], list[Return]] = {}
+    if latest_fc_run is None or len(preds_by_pair) < len(pairs):
+        for ol in db.scalars(
+            select(OrderLine)
+            .where(OrderLine.org_id == org.id, OrderLine.is_reversed.is_(False))
+            .order_by(OrderLine.sale_date.asc())
+        ).all():
+            lines_by_pair.setdefault((ol.product_id, ol.location_id), []).append(ol)
+        for ret in db.scalars(
+            select(Return).where(Return.org_id == org.id, Return.is_reversed.is_(False))
+        ).all():
+            returns_by_pair.setdefault((ret.product_id, ret.location_id), []).append(ret)
+
     items: list[ReplenishmentSkuInput] = []
     meta_map: dict[tuple[str, str], dict[str, Any]] = {}
     today = as_of_date_override or _workspace_today(org)
@@ -490,14 +659,11 @@ def _build_replenishment_inputs(
                 "CURRENCY_MISMATCH",
                 f"Product {prod.sku} currency '{prod.currency}' does not match '{org.currency}'.",
             )
-        snap = _latest_snapshot(db, org.id, prod.id, loc.id)
+        pair_key = (prod.id, loc.id)
+        snap = latest_snaps.get(pair_key)
         as_of_date = snap.as_of_date if snap is not None else today
 
-        sp = db.scalar(
-            select(SupplierProduct)
-            .where(SupplierProduct.org_id == org.id, SupplierProduct.product_id == prod.id)
-            .order_by(SupplierProduct.is_primary.desc())
-        )
+        sp = primary_sp_by_prod.get(prod.id)
         sup = sup_by_id.get(sp.supplier_id) if sp else None
         cal_type = CalendarType(sup.calendar_type) if sup else CalendarType.CALENDAR_DAYS
         base_lt = (
@@ -512,13 +678,7 @@ def _build_replenishment_inputs(
         )
         eff_lt = max(0, int(round(base_lt * lead_time_multiplier)) + extra_d)
 
-        policy = db.scalar(
-            select(StockPolicy).where(
-                StockPolicy.org_id == org.id,
-                StockPolicy.product_id == prod.id,
-                StockPolicy.location_id == loc.id,
-            )
-        )
+        policy = policy_by_pair.get(pair_key)
         review_r = (
             policy.review_interval_days
             if policy and policy.review_interval_days is not None
@@ -534,20 +694,7 @@ def _build_replenishment_inputs(
         )
 
         # Pull latest persisted forecast predictions or run deterministic forecast_sku on the fly
-        preds: list[ForecastPrediction] = []
-        if latest_fc_run is not None:
-            preds = list(
-                db.scalars(
-                    select(ForecastPrediction)
-                    .where(
-                        ForecastPrediction.org_id == org.id,
-                        ForecastPrediction.run_id == latest_fc_run.id,
-                        ForecastPrediction.product_id == prod.id,
-                        ForecastPrediction.location_id == loc.id,
-                    )
-                    .order_by(ForecastPrediction.target_date.asc())
-                ).all()
-            )
+        preds = preds_by_pair.get(pair_key, [])
         if preds:
             p50_map = {p.target_date: Decimal(p.p50) for p in preds}
             fallback = Decimal(preds[-1].p50)
@@ -559,7 +706,48 @@ def _build_replenishment_inputs(
             )
             fc_res: SkuForecastResult | None = None
         else:
-            f_in = _build_forecast_input_for_pair(db, org, prod, loc)
+            obs: list[SalesObservation] = [
+                SalesObservation(
+                    business_date=ol.sale_date,
+                    quantity=Decimal(ol.quantity),
+                    unit=prod.base_unit,
+                    status=ol.status,
+                    is_promo=ol.is_promo,
+                    stockout_censored=ol.stockout_censored,
+                )
+                for ol in lines_by_pair.get(pair_key, [])
+            ]
+            for ret in returns_by_pair.get(pair_key, []):
+                obs.append(
+                    SalesObservation(
+                        business_date=ret.return_date,
+                        quantity=Decimal(ret.quantity),
+                        unit=prod.base_unit,
+                        status="returned",
+                    )
+                )
+            future_promos: list[date] = []
+            if policy and policy.promo_dates_json:
+                for d_str in policy.promo_dates_json:
+                    try:
+                        future_promos.append(date.fromisoformat(str(d_str)))
+                    except ValueError:
+                        continue
+            f_in = ForecastSkuInput(
+                sku=prod.sku,
+                location_code=loc.code,
+                category=prod.category,
+                base_unit=prod.base_unit,
+                status=prod.status,
+                observations=obs,
+                manual_daily_forecast=(
+                    Decimal(policy.manual_daily_forecast)
+                    if policy and policy.manual_daily_forecast is not None
+                    else None
+                ),
+                promo_uplift_pct=Decimal(policy.promo_uplift_pct) if policy else _ZERO,
+                future_promo_dates=future_promos,
+            )
             fc_res = forecast_sku(
                 f_in,
                 cutoff_date=as_of_date,
@@ -579,32 +767,14 @@ def _build_replenishment_inputs(
         if prot_q is not None:
             prot_q = (prot_q * uplift_mult).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        open_bo = Decimal(
-            db.scalar(
-                select(func.coalesce(func.sum(Backorder.quantity), 0)).where(
-                    Backorder.org_id == org.id,
-                    Backorder.product_id == prod.id,
-                    Backorder.location_id == loc.id,
-                    Backorder.status == "open",
-                    Backorder.is_reserved.is_(False),
-                )
-            )
-            or 0
-        )
+        open_bo = bo_by_pair.get(pair_key, _ZERO)
 
         unit_margin_minor = None
         if prod.selling_price_minor is not None and sp and sp.unit_cost_minor is not None:
             base_cost = int(round(sp.unit_cost_minor / float(sp.unit_conversion_factor)))
             unit_margin_minor = max(0, prod.selling_price_minor - base_cost)
 
-        inbound = _open_inbound_lines(
-            db,
-            org.id,
-            prod.id,
-            loc.id,
-            delay_days=supplier_delay_days,
-            delayed_supplier_id=delayed_sup_id,
-        )
+        inbound = inbound_by_pair.get(pair_key, [])
 
         eff_service = (
             service_target

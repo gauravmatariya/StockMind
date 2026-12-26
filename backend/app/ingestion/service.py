@@ -800,6 +800,21 @@ def _get_or_create_supplier(
     return sup
 
 
+def _flush_in_fk_order(db: Session, objects: list[Any]) -> None:
+    """Flush batched ORM inserts in parent-to-child FK tiers to minimize roundtrips."""
+    if not objects:
+        return
+    tier1_types = (Product, Location, Supplier)
+    tier2_types = (SupplierProduct, Order, PurchaseOrder, StockSnapshot, StockPolicy)
+    tier1 = [o for o in objects if isinstance(o, tier1_types)]
+    tier2 = [o for o in objects if isinstance(o, tier2_types)]
+    tier3 = [o for o in objects if not isinstance(o, (*tier1_types, *tier2_types))]
+    for tier in (tier1, tier2, tier3):
+        if tier:
+            db.add_all(tier)
+            db.flush()
+
+
 def _apply_accepted_rows(
     db: Session,
     *,
@@ -808,14 +823,76 @@ def _apply_accepted_rows(
     actor: Profile,
     rows: list[dict[str, Any]],
 ) -> int:
+    # Preload org lookup tables once to avoid N+1 SQL roundtrips over remote Postgres
+    prod_cache: dict[str, Product] = {
+        p.sku: p for p in db.scalars(select(Product).where(Product.org_id == org.id)).all()
+    }
+    loc_cache: dict[str, Location] = {
+        loc.code: loc for loc in db.scalars(select(Location).where(Location.org_id == org.id)).all()
+    }
+    sup_cache: dict[str, Supplier] = {
+        s.code: s for s in db.scalars(select(Supplier).where(Supplier.org_id == org.id)).all()
+    }
+    new_objects: list[Any] = []
+
+    def _cached_product(
+        sku: str, name: str | None = None, base_unit: str | None = None
+    ) -> Product:
+        prod = prod_cache.get(sku)
+        if prod is None:
+            prod = Product(
+                id=uuid.uuid4(),
+                org_id=org.id,
+                sku=sku,
+                name=name or sku,
+                base_unit=base_unit or org.default_unit,
+                currency=org.currency,
+            )
+            prod_cache[sku] = prod
+            new_objects.append(prod)
+        return prod
+
+    def _cached_location(code: str) -> Location:
+        loc = loc_cache.get(code)
+        if loc is None:
+            loc = Location(
+                id=uuid.uuid4(),
+                org_id=org.id,
+                code=code,
+                name=code,
+                timezone=org.timezone,
+            )
+            loc_cache[code] = loc
+            new_objects.append(loc)
+        return loc
+
+    def _cached_supplier(code: str, name: str | None = None) -> Supplier:
+        sup = sup_cache.get(code)
+        if sup is None:
+            sup = Supplier(
+                id=uuid.uuid4(),
+                org_id=org.id,
+                code=code,
+                name=name or code,
+                currency=org.currency,
+            )
+            sup_cache[code] = sup
+            new_objects.append(sup)
+        return sup
+
     committed = 0
     if batch.dataset_type == "products_suppliers":
+        sp_cache: dict[tuple[uuid.UUID, uuid.UUID], SupplierProduct] = {
+            (sp.supplier_id, sp.product_id): sp
+            for sp in db.scalars(
+                select(SupplierProduct).where(SupplierProduct.org_id == org.id)
+            ).all()
+        }
         for r in rows:
-            prod = db.scalar(
-                select(Product).where(Product.org_id == org.id, Product.sku == r["sku"])
-            )
+            prod = prod_cache.get(r["sku"])
             if prod is None:
                 prod = Product(
+                    id=uuid.uuid4(),
                     org_id=org.id,
                     sku=r["sku"],
                     name=r["product_name"],
@@ -825,8 +902,8 @@ def _apply_accepted_rows(
                     currency=r["currency"],
                     selling_price_minor=r["selling_price_minor"],
                 )
-                db.add(prod)
-                db.flush()
+                prod_cache[r["sku"]] = prod
+                new_objects.append(prod)
             else:
                 prod.name = r["product_name"]
                 prod.category = r["category"]
@@ -836,22 +913,15 @@ def _apply_accepted_rows(
                     prod.selling_price_minor = r["selling_price_minor"]
 
             if r["supplier_code"]:
-                sup = _get_or_create_supplier(
-                    db, org, r["supplier_code"], name=r["supplier_name"]
-                )
+                sup = _cached_supplier(r["supplier_code"], name=r["supplier_name"])
                 sup.lead_time_days = r["lead_time_days"]
                 sup.min_order_value_minor = r["min_order_value_minor"]
                 sup.landed_charge_minor = r["landed_charge_minor"]
                 if r["supplier_name"]:
                     sup.name = r["supplier_name"]
 
-                sp = db.scalar(
-                    select(SupplierProduct).where(
-                        SupplierProduct.org_id == org.id,
-                        SupplierProduct.supplier_id == sup.id,
-                        SupplierProduct.product_id == prod.id,
-                    )
-                )
+                sp_key = (sup.id, prod.id)
+                sp = sp_cache.get(sp_key)
                 if sp is None:
                     history = (
                         [
@@ -864,6 +934,7 @@ def _apply_accepted_rows(
                         else []
                     )
                     sp = SupplierProduct(
+                        id=uuid.uuid4(),
                         org_id=org.id,
                         supplier_id=sup.id,
                         product_id=prod.id,
@@ -875,7 +946,8 @@ def _apply_accepted_rows(
                         currency=r["currency"],
                         cost_history_json=history,
                     )
-                    db.add(sp)
+                    sp_cache[sp_key] = sp
+                    new_objects.append(sp)
                 else:
                     sp.purchase_unit = r["purchase_unit"]
                     sp.unit_conversion_factor = Decimal(r["unit_conversion_factor"])
@@ -892,161 +964,177 @@ def _apply_accepted_rows(
                             ]
                         sp.unit_cost_minor = r["unit_cost_minor"]
             committed += 1
+        _flush_in_fk_order(db, new_objects)
         return committed
 
     if batch.dataset_type == "sales_history":
-        order_cache: dict[str, Order] = {}
+        order_cache: dict[str, Order] = {
+            o.external_order_id: o
+            for o in db.scalars(select(Order).where(Order.org_id == org.id)).all()
+        }
+        existing_line_ids: set[str] = set(
+            db.scalars(
+                select(OrderLine.external_line_id).where(OrderLine.org_id == org.id)
+            ).all()
+        )
+        existing_return_ids: set[str] = set(
+            db.scalars(
+                select(Return.external_return_id).where(Return.org_id == org.id)
+            ).all()
+        )
         for r in rows:
-            prod = _get_or_create_product(db, org, r["sku"], base_unit=r["unit"])
-            loc = _get_or_create_location(db, org, r["location_code"])
+            if r["external_line_id"] in existing_line_ids:
+                continue
+            prod = _cached_product(r["sku"], base_unit=r["unit"])
+            loc = _cached_location(r["location_code"])
             ext_oid = r["external_order_id"]
-            order = order_cache.get(ext_oid)
-            if order is None:
-                order = db.scalar(
-                    select(Order).where(
-                        Order.org_id == org.id, Order.external_order_id == ext_oid
-                    )
-                )
-                if order is None:
-                    sale_d = parse_date_value(r["sale_date"])
-                    assert sale_d is not None
-                    order = Order(
-                        org_id=org.id,
-                        external_order_id=ext_oid,
-                        order_number=ext_oid,
-                        source="csv",
-                        import_batch_id=batch.id,
-                        sale_date=sale_d,
-                        currency=r["currency"],
-                        status="cancelled" if r["status"] == "cancelled" else "completed",
-                    )
-                    db.add(order)
-                    db.flush()
-                order_cache[ext_oid] = order
-
             sale_d = parse_date_value(r["sale_date"])
             assert sale_d is not None
-            exists_line = db.scalar(
-                select(OrderLine.id).where(
-                    OrderLine.org_id == org.id,
-                    OrderLine.external_line_id == r["external_line_id"],
+            order = order_cache.get(ext_oid)
+            if order is None:
+                order = Order(
+                    id=uuid.uuid4(),
+                    org_id=org.id,
+                    external_order_id=ext_oid,
+                    order_number=ext_oid,
+                    source="csv",
+                    import_batch_id=batch.id,
+                    sale_date=sale_d,
+                    currency=r["currency"],
+                    status="cancelled" if r["status"] == "cancelled" else "completed",
                 )
-            )
-            if exists_line is not None:
-                continue
+                order_cache[ext_oid] = order
+                new_objects.append(order)
 
-            ol = OrderLine(
-                org_id=org.id,
-                order_id=order.id,
-                product_id=prod.id,
-                location_id=loc.id,
-                import_batch_id=batch.id,
-                external_line_id=r["external_line_id"],
-                sale_date=sale_d,
-                quantity=Decimal(r["quantity"]),
-                unit=r["unit"],
-                unit_price_minor=r["unit_price_minor"],
-                currency=r["currency"],
-                status=r["status"],
-                is_promo=r["is_promo"],
-                stockout_censored=r["stockout_censored"],
-            )
-            db.add(ol)
-            if r["status"] == "returned":
-                db.add(
-                    Return(
-                        org_id=org.id,
-                        product_id=prod.id,
-                        location_id=loc.id,
-                        import_batch_id=batch.id,
-                        external_return_id=f"ret:{r['external_line_id']}",
-                        return_date=sale_d,
-                        quantity=Decimal(r["quantity"]),
-                        unit=r["unit"],
-                    )
+            existing_line_ids.add(r["external_line_id"])
+            new_objects.append(
+                OrderLine(
+                    id=uuid.uuid4(),
+                    org_id=org.id,
+                    order_id=order.id,
+                    product_id=prod.id,
+                    location_id=loc.id,
+                    import_batch_id=batch.id,
+                    external_line_id=r["external_line_id"],
+                    sale_date=sale_d,
+                    quantity=Decimal(r["quantity"]),
+                    unit=r["unit"],
+                    unit_price_minor=r["unit_price_minor"],
+                    currency=r["currency"],
+                    status=r["status"],
+                    is_promo=r["is_promo"],
+                    stockout_censored=r["stockout_censored"],
                 )
+            )
+            if r["status"] == "returned":
+                ret_id = f"ret:{r['external_line_id']}"
+                if ret_id not in existing_return_ids:
+                    existing_return_ids.add(ret_id)
+                    new_objects.append(
+                        Return(
+                            id=uuid.uuid4(),
+                            org_id=org.id,
+                            product_id=prod.id,
+                            location_id=loc.id,
+                            import_batch_id=batch.id,
+                            external_return_id=ret_id,
+                            return_date=sale_d,
+                            quantity=Decimal(r["quantity"]),
+                            unit=r["unit"],
+                        )
+                    )
             committed += 1
+        _flush_in_fk_order(db, new_objects)
         return committed
 
     if batch.dataset_type == "stock_snapshot":
+        existing_snaps: set[tuple[uuid.UUID, uuid.UUID, datetime]] = {
+            (pid, lid, ts.replace(tzinfo=None))
+            for pid, lid, ts in db.execute(
+                select(
+                    StockSnapshot.product_id,
+                    StockSnapshot.location_id,
+                    StockSnapshot.as_of_at,
+                ).where(StockSnapshot.org_id == org.id)
+            ).all()
+        }
         for r in rows:
-            prod = _get_or_create_product(db, org, r["sku"], base_unit=r["unit"])
-            loc = _get_or_create_location(db, org, r["location_code"])
+            prod = _cached_product(r["sku"], base_unit=r["unit"])
+            loc = _cached_location(r["location_code"])
             ts = parse_datetime_utc(r["as_of_at"])
             assert ts is not None
-            exists_snap = db.scalar(
-                select(StockSnapshot.id).where(
-                    StockSnapshot.org_id == org.id,
-                    StockSnapshot.product_id == prod.id,
-                    StockSnapshot.location_id == loc.id,
-                    StockSnapshot.as_of_at == ts,
+            snap_key = (prod.id, loc.id, ts.replace(tzinfo=None))
+            if snap_key in existing_snaps:
+                continue
+            existing_snaps.add(snap_key)
+            new_objects.append(
+                StockSnapshot(
+                    id=uuid.uuid4(),
+                    org_id=org.id,
+                    product_id=prod.id,
+                    location_id=loc.id,
+                    import_batch_id=batch.id,
+                    source_ref=batch.filename,
+                    as_of_at=ts,
+                    as_of_date=ts.date(),
+                    physical_on_hand=Decimal(r["physical_on_hand"]),
+                    reserved_units=Decimal(r["reserved_units"]),
+                    unavailable_units=Decimal(r["unavailable_units"]),
+                    unit=r["unit"],
                 )
             )
-            if exists_snap is not None:
-                continue
-            snap = StockSnapshot(
-                org_id=org.id,
-                product_id=prod.id,
-                location_id=loc.id,
-                import_batch_id=batch.id,
-                source_ref=batch.filename,
-                as_of_at=ts,
-                as_of_date=ts.date(),
-                physical_on_hand=Decimal(r["physical_on_hand"]),
-                reserved_units=Decimal(r["reserved_units"]),
-                unavailable_units=Decimal(r["unavailable_units"]),
-                unit=r["unit"],
-            )
-            db.add(snap)
             committed += 1
+        _flush_in_fk_order(db, new_objects)
         return committed
 
     if batch.dataset_type == "open_pos":
-        po_cache: dict[str, PurchaseOrder] = {}
+        po_cache: dict[str, PurchaseOrder] = {
+            po.po_number: po
+            for po in db.scalars(
+                select(PurchaseOrder).where(PurchaseOrder.org_id == org.id)
+            ).all()
+        }
+        existing_pol_keys: set[tuple[uuid.UUID, str]] = {
+            (po_id, ref)
+            for po_id, ref in db.execute(
+                select(POLine.purchase_order_id, POLine.po_line_ref).where(
+                    POLine.org_id == org.id
+                )
+            ).all()
+        }
         for r in rows:
-            sup = _get_or_create_supplier(db, org, r["supplier_code"])
-            loc = _get_or_create_location(db, org, r["location_code"])
-            prod = _get_or_create_product(db, org, r["sku"])
+            sup = _cached_supplier(r["supplier_code"])
+            loc = _cached_location(r["location_code"])
+            prod = _cached_product(r["sku"])
             po = po_cache.get(r["po_number"])
             if po is None:
-                po = db.scalar(
-                    select(PurchaseOrder).where(
-                        PurchaseOrder.org_id == org.id,
-                        PurchaseOrder.po_number == r["po_number"],
-                    )
+                ord_d = parse_date_value(r["order_date"])
+                eta_d = parse_date_value(r["expected_arrival_date"])
+                assert ord_d and eta_d
+                po = PurchaseOrder(
+                    id=uuid.uuid4(),
+                    org_id=org.id,
+                    supplier_id=sup.id,
+                    location_id=loc.id,
+                    import_batch_id=batch.id,
+                    po_number=r["po_number"],
+                    currency=r["currency"],
+                    order_date=ord_d,
+                    expected_arrival_date=eta_d,
+                    status="confirmed" if r["confirmed"] else "draft",
                 )
-                if po is None:
-                    ord_d = parse_date_value(r["order_date"])
-                    eta_d = parse_date_value(r["expected_arrival_date"])
-                    assert ord_d and eta_d
-                    po = PurchaseOrder(
-                        org_id=org.id,
-                        supplier_id=sup.id,
-                        location_id=loc.id,
-                        import_batch_id=batch.id,
-                        po_number=r["po_number"],
-                        currency=r["currency"],
-                        order_date=ord_d,
-                        expected_arrival_date=eta_d,
-                        status="confirmed" if r["confirmed"] else "draft",
-                    )
-                    db.add(po)
-                    db.flush()
                 po_cache[r["po_number"]] = po
+                new_objects.append(po)
 
-            exists_pol = db.scalar(
-                select(POLine.id).where(
-                    POLine.org_id == org.id,
-                    POLine.purchase_order_id == po.id,
-                    POLine.po_line_ref == r["po_line_ref"],
-                )
-            )
-            if exists_pol is not None:
+            pol_key = (po.id, r["po_line_ref"])
+            if pol_key in existing_pol_keys:
                 continue
+            existing_pol_keys.add(pol_key)
             eta_d = parse_date_value(r["expected_arrival_date"])
             assert eta_d is not None
-            db.add(
+            new_objects.append(
                 POLine(
+                    id=uuid.uuid4(),
                     org_id=org.id,
                     purchase_order_id=po.id,
                     product_id=prod.id,
@@ -1064,33 +1152,36 @@ def _apply_accepted_rows(
                 )
             )
             committed += 1
+        _flush_in_fk_order(db, new_objects)
         return committed
 
     # promotions
+    pol_cache: dict[tuple[uuid.UUID, uuid.UUID], StockPolicy] = {
+        (p.product_id, p.location_id): p
+        for p in db.scalars(select(StockPolicy).where(StockPolicy.org_id == org.id)).all()
+    }
     for r in rows:
-        prod = _get_or_create_product(db, org, r["sku"])
-        loc = _get_or_create_location(db, org, r["location_code"])
-        pol = db.scalar(
-            select(StockPolicy).where(
-                StockPolicy.org_id == org.id,
-                StockPolicy.product_id == prod.id,
-                StockPolicy.location_id == loc.id,
-            )
-        )
+        prod = _cached_product(r["sku"])
+        loc = _cached_location(r["location_code"])
+        key = (prod.id, loc.id)
+        pol = pol_cache.get(key)
         if pol is None:
             pol = StockPolicy(
+                id=uuid.uuid4(),
                 org_id=org.id,
                 product_id=prod.id,
                 location_id=loc.id,
                 promo_dates_json=[r["promo_date"]],
                 promo_uplift_pct=Decimal(r["promo_uplift_pct"]),
             )
-            db.add(pol)
+            pol_cache[key] = pol
+            new_objects.append(pol)
         else:
             dates_set = sorted({*pol.promo_dates_json, r["promo_date"]})
             pol.promo_dates_json = dates_set
             pol.promo_uplift_pct = Decimal(r["promo_uplift_pct"])
         committed += 1
+    _flush_in_fk_order(db, new_objects)
     return committed
 
 

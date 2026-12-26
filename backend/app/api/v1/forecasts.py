@@ -50,7 +50,7 @@ def _run_forecast_job_chunks(
     org: Organisation,
     job: AsyncJob,
     run: ForecastRun,
-    chunk_size: int = 10,
+    chunk_size: int = 32,
 ) -> AsyncJob:
     pairs = _load_sku_location_pairs(db, org)
     run.status = "running"
