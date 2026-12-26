@@ -36,7 +36,7 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       value={value}
       className={cn(
-        'px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer text-[#415B63] hover:text-[#102A33] data-[state=active]:bg-white data-[state=active]:text-[#102A33] data-[state=active]:shadow-xs',
+        'px-3 py-1.5 text-xs sm:text-sm font-medium rounded-md transition-all duration-150 cursor-pointer text-[#415B63] hover:text-[#102A33] data-[state=active]:bg-white data-[state=active]:text-[#102A33] data-[state=active]:shadow-xs',
         className
       )}
     >
@@ -45,4 +45,18 @@ export function TabsTrigger({
   );
 }
 
-export const TabsContent = TabsPrimitive.Content;
+export function TabsContent({
+  children,
+  value,
+  className,
+}: {
+  children: React.ReactNode;
+  value: string;
+  className?: string;
+}) {
+  return (
+    <TabsPrimitive.Content value={value} className={cn('animate-sm-fade-up', className)}>
+      {children}
+    </TabsPrimitive.Content>
+  );
+}

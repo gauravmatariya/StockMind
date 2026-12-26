@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Check, CheckCircle2, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { formatDateTime } from '../lib/format';
@@ -11,9 +11,11 @@ import { Card } from '../components/ui/Card';
 import { EmptyState, ErrorBanner } from '../components/ui/DataState';
 import { Select } from '../components/ui/Select';
 import { PageSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 export function AlertsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [typeFilter, setTypeFilter] = useState('');
   const [ackFilter, setAckFilter] = useState('unacknowledged');
   const [ackError, setAckError] = useState<unknown>(null);
@@ -21,6 +23,7 @@ export function AlertsPage() {
   const alertsQuery = useQuery<AlertsResponse, Error>({
     queryKey: ['alerts'],
     queryFn: () => apiFetch<AlertsResponse>('/api/v1/alerts'),
+    placeholderData: keepPreviousData,
   });
 
   const ackMutation = useMutation({
@@ -28,6 +31,10 @@ export function AlertsPage() {
       apiFetch(`/api/v1/alerts/${alertId}/ack`, { method: 'POST' }),
     onSuccess: () => {
       setAckError(null);
+      toast({
+        title: 'Alert acknowledged',
+        tone: 'teal',
+      });
       void queryClient.invalidateQueries({ queryKey: ['alerts'] });
     },
     onError: (err) => setAckError(err),

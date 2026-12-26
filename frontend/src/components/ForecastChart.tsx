@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { BarChart3, Table2 } from 'lucide-react';
-import { formatDate, formatQty } from '../lib/format';
+import { cn, formatDate, formatQty } from '../lib/format';
 import type {
   ConfidenceLevel,
   DailyLedgerPoint,
@@ -230,8 +230,51 @@ export function ForecastChart({
           No historical sales or forecast observations returned for this SKU.
         </div>
       ) : viewMode === 'chart' ? (
-        <div className="space-y-2">
+        <div className="space-y-2 animate-sm-fade-up">
           <div className="relative w-full overflow-hidden rounded-lg border border-[#EDF3F1] bg-[#FAFDFC] p-2">
+            {activePoint && (
+              <div
+                aria-hidden="true"
+                className={cn(
+                  'pointer-events-none hidden sm:block absolute top-3 z-10 rounded-lg border border-[#D5E0DD] bg-white/95 backdrop-blur-xs px-3 py-2 shadow-md text-[11px] text-[#25434D] tabular-nums space-y-0.5',
+                  activeIndex !== null && activeIndex > points.length * 0.6
+                    ? 'left-4'
+                    : 'right-4'
+                )}
+              >
+                <div className="font-semibold text-[#102A33]">{formatDate(activePoint.date)}</div>
+                {activePoint.actual !== null && (
+                  <div>
+                    Actual: <strong>{formatQty(activePoint.actual, baseUnit, currency)}</strong>
+                  </div>
+                )}
+                {activePoint.p50 !== null && (
+                  <div>
+                    P50:{' '}
+                    <strong className="text-[#315AC3]">
+                      {formatQty(activePoint.p50, baseUnit, currency)}
+                    </strong>
+                    {!hideQuantiles && activePoint.p10 !== null && activePoint.p90 !== null
+                      ? ` (${formatQty(activePoint.p10, undefined, currency)}–${formatQty(
+                          activePoint.p90,
+                          undefined,
+                          currency
+                        )})`
+                      : ''}
+                  </div>
+                )}
+                {activePoint.closingStock !== null && (
+                  <div>
+                    Closing:{' '}
+                    <strong
+                      className={activePoint.closingStock < 0 ? 'text-[#B32635]' : 'text-[#006C60]'}
+                    >
+                      {formatQty(activePoint.closingStock, baseUnit, currency)}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            )}
             <svg
               viewBox={`0 0 ${width} ${height}`}
               role="img"
@@ -265,7 +308,14 @@ export function ForecastChart({
               })}
 
               {/* Uncertainty Band */}
-              {bandPath && <path d={bandPath} fill="#315AC3" fillOpacity="0.14" />}
+              {bandPath && (
+                <path
+                  d={bandPath}
+                  fill="#315AC3"
+                  fillOpacity="0.14"
+                  className="transition-opacity duration-300"
+                />
+              )}
 
               {/* Cutoff Vertical Marker */}
               {cutoffIndex >= 0 && (
@@ -293,11 +343,13 @@ export function ForecastChart({
               {actualPath && (
                 <path
                   d={actualPath}
+                  pathLength={1000}
                   fill="none"
                   stroke="#102A33"
                   strokeWidth="2.2"
                   strokeLinejoin="round"
                   strokeLinecap="round"
+                  className="animate-sm-line-draw"
                 />
               )}
 
@@ -318,6 +370,7 @@ export function ForecastChart({
               {points.map((pt, idx) => {
                 const cx = xFor(idx);
                 const step = points.length > 1 ? plotW / (points.length - 1) : plotW;
+                const isActive = activeIndex === idx;
                 return (
                   <g key={pt.date}>
                     {pt.receipts > 0 && (
@@ -336,15 +389,37 @@ export function ForecastChart({
                       </g>
                     )}
 
-                    {activeIndex === idx && (
-                      <line
-                        x1={cx}
-                        y1={padTop}
-                        x2={cx}
-                        y2={padTop + plotH}
-                        stroke="#006C60"
-                        strokeWidth="1"
-                      />
+                    {isActive && (
+                      <g>
+                        <line
+                          x1={cx}
+                          y1={padTop}
+                          x2={cx}
+                          y2={padTop + plotH}
+                          stroke="#006C60"
+                          strokeWidth="1.2"
+                        />
+                        {pt.actual !== null && (
+                          <circle
+                            cx={cx}
+                            cy={yFor(pt.actual)}
+                            r={4}
+                            fill="#102A33"
+                            stroke="#FFFFFF"
+                            strokeWidth="1.5"
+                          />
+                        )}
+                        {pt.p50 !== null && (
+                          <circle
+                            cx={cx}
+                            cy={yFor(pt.p50)}
+                            r={4}
+                            fill="#315AC3"
+                            stroke="#FFFFFF"
+                            strokeWidth="1.5"
+                          />
+                        )}
+                      </g>
                     )}
 
                     <rect
@@ -442,7 +517,7 @@ export function ForecastChart({
           </div>
         </div>
       ) : (
-        <div className="max-h-80 overflow-auto rounded-lg border border-[#D5E0DD]">
+        <div className="max-h-80 overflow-auto rounded-lg border border-[#D5E0DD] animate-sm-fade-up">
           <table className="w-full text-left text-xs tabular-nums border-collapse">
             <thead className="sticky top-0 bg-[#EDF3F1] text-[#25434D] border-b border-[#D5E0DD]">
               <tr>

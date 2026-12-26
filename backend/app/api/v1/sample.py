@@ -24,6 +24,8 @@ from app.exports.generator import generate_plan_export_bytes
 
 router = APIRouter(prefix="/sample", tags=["sample"])
 
+_SAMPLE_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
+
 
 class SamplePlannerSimulateBody(BaseModel):
     name: str = "Sample Replenishment Simulation"
@@ -65,6 +67,7 @@ def _to_sample_request(body: SamplePlannerSimulateBody) -> SampleScenarioRequest
 
 @router.get("/overview")
 def sample_overview(
+    response: Response,
     location_code: str | None = Query(default=None),
     supplier_code: str | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -73,6 +76,7 @@ def sample_overview(
     delay_days: int = Query(default=0, ge=0),
     delayed_supplier: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = _SAMPLE_CACHE_CONTROL
     return get_sample_overview(
         location_code=location_code,
         supplier_code=supplier_code,
@@ -86,6 +90,7 @@ def sample_overview(
 
 @router.get("/inventory")
 def sample_inventory(
+    response: Response,
     search: str | None = Query(default=None),
     location_code: str | None = Query(default=None),
     supplier_code: str | None = Query(default=None),
@@ -96,6 +101,7 @@ def sample_inventory(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = _SAMPLE_CACHE_CONTROL
     return get_sample_inventory(
         search=search,
         location_code=location_code,
@@ -112,6 +118,7 @@ def sample_inventory(
 @router.get("/inventory/{sku}/projection")
 def sample_sku_projection(
     sku: str,
+    response: Response,
     location_code: str | None = Query(default=None),
     horizon_days: int = Query(default=30, ge=1, le=90),
     granularity: str = Query(default="daily"),
@@ -124,19 +131,23 @@ def sample_sku_projection(
     )
     if res is None:
         raise AppError(404, "NOT_FOUND", f"Sample SKU '{sku}' not found.")
+    response.headers["Cache-Control"] = _SAMPLE_CACHE_CONTROL
     return res
 
 
 @router.get("/forecast-lab")
 def sample_forecast_lab(
+    response: Response,
     segment: str | None = Query(default=None),
     horizon_days: int = Query(default=30, ge=1, le=90),
 ) -> dict[str, Any]:
+    response.headers["Cache-Control"] = _SAMPLE_CACHE_CONTROL
     return get_sample_forecast_lab(segment=segment, horizon_days=horizon_days)
 
 
 @router.get("/suppliers")
-def sample_suppliers() -> dict[str, Any]:
+def sample_suppliers(response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = _SAMPLE_CACHE_CONTROL
     return get_sample_suppliers()
 
 

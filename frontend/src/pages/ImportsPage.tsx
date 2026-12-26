@@ -29,7 +29,9 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardHeader } from '../components/ui/Card';
 import { ErrorBanner } from '../components/ui/DataState';
+import { AnimatedMeter } from '../components/ui/Motion';
 import { Input, Label, Select } from '../components/ui/Select';
+import { useToast } from '../components/ui/Toast';
 
 const DATASET_OPTIONS: Array<{ value: ImportDatasetType; label: string; canonicalFields: string[] }> = [
   {
@@ -93,6 +95,7 @@ const DATASET_OPTIONS: Array<{ value: ImportDatasetType; label: string; canonica
 export function ImportsPage() {
   const { role } = useAuth();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const canImport = role === 'owner' || role === 'planner';
   const isOwner = role === 'owner';
@@ -143,6 +146,11 @@ export function ImportsPage() {
         `/api/v1/imports/templates/${datasetType}?format=${fmt}`,
         `stockmind-${datasetType}-template.${fmt}`
       );
+      toast({
+        title: `${fmt.toUpperCase()} template downloaded`,
+        description: `Template for ${datasetType.replace('_', ' ')} is ready.`,
+        tone: 'teal',
+      });
     } catch (err) {
       setImportError(err);
     }
@@ -230,6 +238,11 @@ export function ImportsPage() {
       setImportError(null);
       setCommitResult(res);
       if (res.job_id) setActiveJobId(res.job_id);
+      toast({
+        title: `Committed ${res.committed_rows} rows`,
+        description: `Batch ${res.batch_id.slice(0, 8)} status: ${res.status}`,
+        tone: 'teal',
+      });
       void queryClient.invalidateQueries({ queryKey: ['overview'] });
       void queryClient.invalidateQueries({ queryKey: ['inventory'] });
     },
@@ -242,6 +255,11 @@ export function ImportsPage() {
     onSuccess: (_, batchId) => {
       setImportError(null);
       setReversedBatchId(batchId);
+      toast({
+        title: 'Import batch reversed atomically',
+        description: `Uncommitted rows from batch ${batchId.slice(0, 8)} were rolled back.`,
+        tone: 'amber',
+      });
       void queryClient.invalidateQueries({ queryKey: ['overview'] });
       void queryClient.invalidateQueries({ queryKey: ['inventory'] });
     },
@@ -663,12 +681,11 @@ export function ImportsPage() {
                     )}
                   </div>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-[#D5E0DD] overflow-hidden">
-                  <div
-                    className="h-full bg-[#006C60]"
-                    style={{ width: `${Math.min(100, Math.max(0, jobStatus.progress_pct))}%` }}
-                  />
-                </div>
+                <AnimatedMeter
+                  pct={jobStatus.progress_pct}
+                  tone={jobStatus.status === 'failed' ? 'red' : 'teal'}
+                  heightClass="h-1.5"
+                />
               </div>
             )}
           </div>

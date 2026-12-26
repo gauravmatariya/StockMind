@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clock, Plus, RefreshCw, Truck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../lib/api';
@@ -12,10 +12,12 @@ import { EmptyState, ErrorBanner } from '../components/ui/DataState';
 import { Dialog, DialogContent, DialogTrigger } from '../components/ui/Dialog';
 import { Input, Label, Select } from '../components/ui/Select';
 import { PageSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 export function SuppliersPage({ isSampleMode = false }: { isSampleMode?: boolean }) {
   const { role, activeWorkspace } = useAuth();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const endpoint = isSampleMode ? '/api/v1/sample/suppliers' : '/api/v1/suppliers';
   const canEdit = !isSampleMode && (role === 'owner' || role === 'planner');
@@ -38,6 +40,7 @@ export function SuppliersPage({ isSampleMode = false }: { isSampleMode?: boolean
       apiFetch<SuppliersResponse>(endpoint, {
         skipAuth: isSampleMode,
       }),
+    placeholderData: keepPreviousData,
   });
 
   const createSupplier = useMutation({
@@ -57,6 +60,11 @@ export function SuppliersPage({ isSampleMode = false }: { isSampleMode?: boolean
     onSuccess: () => {
       setCreateErr(null);
       setModalOpen(false);
+      toast({
+        title: 'Supplier added',
+        description: `${supName.trim()} (${supCode.trim().toUpperCase()}) saved.`,
+        tone: 'teal',
+      });
       setSupCode('');
       setSupName('');
       void queryClient.invalidateQueries({ queryKey: ['suppliers'] });

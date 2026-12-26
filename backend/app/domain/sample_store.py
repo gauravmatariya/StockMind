@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
 import random
@@ -1176,34 +1177,46 @@ def _apply_scenario_to_item(
     return r_in
 
 
-def simulate_sample_scenario(req: SampleScenarioRequest) -> ConstrainedPlanResult:
-    """Run deterministic constrained replenishment simulation on the seeded sample store."""
-    effective_as_of = req.as_of_date or (
-        to_kolkata_date(req.timestamp_utc)
-        if req.timestamp_utc is not None
-        else DEFAULT_SAMPLE_AS_OF_DATE
+@lru_cache(maxsize=64)
+def _simulate_sample_scenario_cached(
+    effective_as_of: date,
+    budget_inr: float,
+    supplier_delay_days: int,
+    delayed_supplier_code: str | None,
+    service_target: float,
+    promo_uplift_pct: float,
+    warehouse_code: str | None,
+) -> ConstrainedPlanResult:
+    req = SampleScenarioRequest(
+        budget_inr=budget_inr,
+        supplier_delay_days=supplier_delay_days,
+        delayed_supplier_code=delayed_supplier_code,
+        service_target=service_target,
+        promo_uplift_pct=promo_uplift_pct,
+        warehouse_code=warehouse_code,
+        as_of_date=effective_as_of,
     )
     dataset = generate_sample_store(seed=DEFAULT_SAMPLE_SEED, as_of_date=DEFAULT_SAMPLE_AS_OF_DATE)
 
     selected_records = [
         rec
         for rec in dataset.records
-        if req.warehouse_code is None or rec.location_code == req.warehouse_code
+        if warehouse_code is None or rec.location_code == warehouse_code
     ]
     scenario_items = [
         _apply_scenario_to_item(rec, req, effective_as_of) for rec in selected_records
     ]
     budget_minor = int(
-        (Decimal(str(req.budget_inr)) * Decimal("100")).to_integral_value(rounding=ROUND_HALF_UP)
+        (Decimal(str(budget_inr)) * Decimal("100")).to_integral_value(rounding=ROUND_HALF_UP)
     )
     suppliers = [
         sup.model_copy(
             update={
                 "lead_time_days": sup.lead_time_days
                 + (
-                    max(0, req.supplier_delay_days)
-                    if req.delayed_supplier_code is None
-                    or sup.supplier_code == req.delayed_supplier_code
+                    max(0, supplier_delay_days)
+                    if delayed_supplier_code is None
+                    or sup.supplier_code == delayed_supplier_code
                     else 0
                 )
             }
@@ -1220,26 +1233,45 @@ def simulate_sample_scenario(req: SampleScenarioRequest) -> ConstrainedPlanResul
     )
 
 
-def get_sample_overview(
-    *,
-    location_code: str | None = None,
-    supplier_code: str | None = None,
-    category: str | None = None,
-    status: str | None = None,
-    budget_minor: int | None = None,
-    delay_days: int = 0,
-    delayed_supplier: str | None = None,
+def simulate_sample_scenario(req: SampleScenarioRequest) -> ConstrainedPlanResult:
+    """Run deterministic constrained replenishment simulation on the seeded sample store."""
+    effective_as_of = req.as_of_date or (
+        to_kolkata_date(req.timestamp_utc)
+        if req.timestamp_utc is not None
+        else DEFAULT_SAMPLE_AS_OF_DATE
+    )
+    cached = _simulate_sample_scenario_cached(
+        effective_as_of,
+        float(req.budget_inr),
+        int(req.supplier_delay_days),
+        req.delayed_supplier_code,
+        float(req.service_target),
+        float(req.promo_uplift_pct),
+        req.warehouse_code,
+    )
+    return cached.model_copy(deep=True)
+
+
+@lru_cache(maxsize=64)
+def _get_sample_overview_cached(
+    location_code: str | None,
+    supplier_code: str | None,
+    category: str | None,
+    status: str | None,
+    budget_minor: int | None,
+    delay_days: int,
+    delayed_supplier: str | None,
 ) -> dict[str, Any]:
-    """Build `/api/v1/sample/overview` payload strictly from deterministic domain calculations."""
     dataset = generate_sample_store()
     budget_inr = (budget_minor / 100.0) if budget_minor is not None else 250000.0
-    plan = simulate_sample_scenario(
-        SampleScenarioRequest(
-            budget_inr=budget_inr,
-            supplier_delay_days=delay_days,
-            delayed_supplier_code=delayed_supplier,
-            warehouse_code=location_code,
-        )
+    plan = _simulate_sample_scenario_cached(
+        DEFAULT_SAMPLE_AS_OF_DATE,
+        float(budget_inr),
+        int(delay_days),
+        delayed_supplier,
+        0.95,
+        0.0,
+        location_code,
     )
 
     rec_by_key = {(r.sku, r.location_code): r for r in dataset.records}
@@ -1382,22 +1414,44 @@ def get_sample_overview(
     }
 
 
-def get_sample_inventory(
+def get_sample_overview(
     *,
-    search: str | None = None,
     location_code: str | None = None,
     supplier_code: str | None = None,
     category: str | None = None,
     status: str | None = None,
-    sort_by: str = "days_to_shortage",
-    sort_dir: str = "asc",
-    page: int = 1,
-    page_size: int = 25,
+    budget_minor: int | None = None,
+    delay_days: int = 0,
+    delayed_supplier: str | None = None,
 ) -> dict[str, Any]:
-    """Build `/api/v1/sample/inventory` paginated list from deterministic sample store."""
+    """Build `/api/v1/sample/overview` payload strictly from deterministic domain calculations."""
+    return copy.deepcopy(
+        _get_sample_overview_cached(
+            location_code,
+            supplier_code,
+            category,
+            status,
+            budget_minor,
+            int(delay_days),
+            delayed_supplier,
+        )
+    )
+
+
+@lru_cache(maxsize=64)
+def _get_sample_inventory_cached(
+    search_q: str | None,
+    location_code: str | None,
+    supplier_code: str | None,
+    category: str | None,
+    status: str | None,
+    sort_by: str,
+    sort_dir_lower: str,
+    page: int,
+    page_size: int,
+) -> dict[str, Any]:
     dataset = generate_sample_store()
     rows: list[dict[str, Any]] = []
-    search_q = search.strip().lower() if search else None
 
     for rec in dataset.records:
         if location_code and rec.location_code != location_code:
@@ -1463,7 +1517,7 @@ def get_sample_inventory(
             }
         )
 
-    reverse = sort_dir.lower() == "desc"
+    reverse = sort_dir_lower == "desc"
 
     def _sort_key(item: dict[str, Any]) -> Any:
         if sort_by == "days_to_shortage":
@@ -1475,26 +1529,54 @@ def get_sample_inventory(
 
     rows.sort(key=_sort_key, reverse=reverse)
     total = len(rows)
-    start = max(0, (max(1, page) - 1) * max(1, page_size))
-    end = start + max(1, page_size)
+    start = max(0, (page - 1) * page_size)
+    end = start + page_size
     return {
         "currency": dataset.currency,
         "as_of_date": dataset.as_of_date.isoformat(),
         "total": total,
-        "page": max(1, page),
-        "page_size": max(1, page_size),
+        "page": page,
+        "page_size": page_size,
         "items": rows[start:end],
     }
 
 
-def get_sample_sku_projection(
-    sku: str,
+def get_sample_inventory(
     *,
+    search: str | None = None,
     location_code: str | None = None,
-    horizon_days: int = 30,
-    granularity: str = "daily",
+    supplier_code: str | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    sort_by: str = "days_to_shortage",
+    sort_dir: str = "asc",
+    page: int = 1,
+    page_size: int = 25,
+) -> dict[str, Any]:
+    """Build `/api/v1/sample/inventory` paginated list from deterministic sample store."""
+    search_q = (search.strip().lower() or None) if search else None
+    return copy.deepcopy(
+        _get_sample_inventory_cached(
+            search_q,
+            location_code,
+            supplier_code,
+            category,
+            status,
+            sort_by,
+            sort_dir.lower(),
+            max(1, page),
+            max(1, page_size),
+        )
+    )
+
+
+@lru_cache(maxsize=128)
+def _get_sample_sku_projection_cached(
+    sku: str,
+    location_code: str | None,
+    horizon_days: int,
+    granularity: str,
 ) -> dict[str, Any] | None:
-    """Build `/api/v1/sample/inventory/{sku}/projection` payload for a sample SKU."""
     dataset = generate_sample_store()
     rec = next(
         (
@@ -1587,17 +1669,28 @@ def get_sample_sku_projection(
     }
 
 
-def get_sample_forecast_lab(
+def get_sample_sku_projection(
+    sku: str,
     *,
-    segment: str | None = None,
+    location_code: str | None = None,
     horizon_days: int = 30,
+    granularity: str = "daily",
+) -> dict[str, Any] | None:
+    """Build `/api/v1/sample/inventory/{sku}/projection` payload for a sample SKU."""
+    res = _get_sample_sku_projection_cached(sku, location_code, horizon_days, granularity)
+    return copy.deepcopy(res) if res is not None else None
+
+
+@lru_cache(maxsize=32)
+def _get_sample_forecast_lab_cached(
+    segment: str | None,
+    horizon_days: int,
 ) -> dict[str, Any]:
-    """Build `/api/v1/sample/forecast-lab` aggregated backtest comparison across sample SKUs."""
     dataset = generate_sample_store()
     filtered_recs = [
         r
         for r in dataset.records
-        if segment in (None, "", "all") or r.forecast_result.demand_segment.value == segment
+        if segment is None or r.forecast_result.demand_segment.value == segment
     ]
 
     grouped: dict[tuple[str, str], list[BacktestSummary]] = {}
@@ -1613,7 +1706,10 @@ def get_sample_forecast_lab(
                 random_seed=dataset.seed,
             )
         )
-        win_bt = next((bt for bt in f_res.backtest_metrics if bt.is_winner), f_res.backtest_metrics[0] if f_res.backtest_metrics else None)
+        win_bt = next(
+            (bt for bt in f_res.backtest_metrics if bt.is_winner),
+            f_res.backtest_metrics[0] if f_res.backtest_metrics else None,
+        )
         dumped_fc = f_res.model_dump(mode="json")
         dumped_fc["product_name"] = rec.product_name
         dumped_fc["history_days"] = f_res.explanation.history_days
@@ -1663,11 +1759,26 @@ def get_sample_forecast_lab(
     }
 
 
-def get_sample_suppliers() -> dict[str, Any]:
-    """Return sample supplier catalog metadata with INR policies and observed delay metrics."""
+def get_sample_forecast_lab(
+    *,
+    segment: str | None = None,
+    horizon_days: int = 30,
+) -> dict[str, Any]:
+    """Build `/api/v1/sample/forecast-lab` aggregated backtest comparison across sample SKUs."""
+    seg_key = None if segment in (None, "", "all") else segment
+    return copy.deepcopy(_get_sample_forecast_lab_cached(seg_key, horizon_days))
+
+
+@lru_cache(maxsize=1)
+def _get_sample_suppliers_cached() -> dict[str, Any]:
     dataset = generate_sample_store()
     return {
         "currency": dataset.currency,
         "as_of_date": dataset.as_of_date.isoformat(),
         "suppliers": dataset.supplier_metadata,
     }
+
+
+def get_sample_suppliers() -> dict[str, Any]:
+    """Return sample supplier catalog metadata with INR policies and observed delay metrics."""
+    return copy.deepcopy(_get_sample_suppliers_cached())

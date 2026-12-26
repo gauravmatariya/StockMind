@@ -11,7 +11,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'bg-white border border-[#D5E0DD] rounded-xl shadow-[0_1px_2px_rgba(16,42,51,0.04)]',
+        'bg-white border border-[#D5E0DD] rounded-xl shadow-[0_1px_2px_rgba(16,42,51,0.04)] transition-colors duration-200 hover:border-[#BACBC6]',
         className
       )}
     >
@@ -42,7 +42,9 @@ export function CardHeader({
         <h2 className="text-[15px] font-semibold text-[#102A33] leading-snug">{title}</h2>
         {description && <p className="text-xs text-[#415B63] mt-0.5">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">{actions}</div>}
+      {actions && (
+        <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">{actions}</div>
+      )}
     </div>
   );
 }
@@ -67,11 +69,27 @@ export function KpiCard({
     amber: 'border-t-[#875000]',
     red: 'border-t-[#B32635]',
   };
+  const iconPillMap = {
+    default: 'bg-[#EDF3F1] text-[#102A33]',
+    teal: 'bg-[#E6F4F2] text-[#006C60]',
+    blue: 'bg-[#EBF0FA] text-[#315AC3]',
+    amber: 'bg-[#FDF3E3] text-[#875000]',
+    red: 'bg-[#FCECEF] text-[#B32635]',
+  };
   return (
     <Card className={cn('p-4 border-t-2', accentMap[tone])}>
       <div className="flex items-start justify-between gap-2">
         <span className="text-xs font-medium text-[#415B63]">{label}</span>
-        {icon && <span className="text-[#415B63] shrink-0">{icon}</span>}
+        {icon && (
+          <span
+            className={cn(
+              'inline-flex h-7 w-7 items-center justify-center rounded-lg shrink-0',
+              iconPillMap[tone]
+            )}
+          >
+            {icon}
+          </span>
+        )}
       </div>
       <div className="mt-2 text-xl sm:text-2xl font-semibold tracking-tight text-[#102A33] tabular-nums break-words">
         {value}

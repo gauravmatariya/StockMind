@@ -1,7 +1,7 @@
 # StockMind — Independent QA, Benchmark, Security & E2E Verification Report
 
-**Date:** 2026-12-26  
-**Scope:** Independent QA across backend contracts, UCI Online Retail II public benchmark, second independent Indian distributor dataset, security & tenant isolation controls, and Playwright E2E + responsive visual verification.
+**Date:** 2026-12-26 (Post-Upgrade Verification Pass)  
+**Scope:** Independent QA across backend contracts, UCI Online Retail II public benchmark, second independent Indian distributor dataset, security & tenant isolation controls, frontend production build, and Playwright E2E + responsive visual verification.
 
 ---
 
@@ -9,17 +9,18 @@
 
 | Verification Suite | Outcome | Observed Counts / Key Metrics | Artifact / Test Path |
 |---|---|---|---|
+| Frontend TypeScript & Vite Production Build | **PASSED** (`0` errors) | `tsc --noEmit` + `vite build` transformed `1,812` modules cleanly (`4.43s`) | [frontend/package.json](file:///C:/Users/gaura/Desktop/stockAi/frontend/package.json) |
+| Ruff Lint (`backend/` CI + QA suites) | **PASSED** (`0` errors) | `All checks passed!` from `backend/` CI scope and `backend/main.py`, `backend/app`, `tests/e2e`, `tests/security`, `scripts` | [backend/pyproject.toml](file:///C:/Users/gaura/Desktop/stockAi/backend/pyproject.toml) |
 | Backend Unit, Property & Integration Suite | **PASSED** (`34/34`) | `22` golden unit tests, `3` Hypothesis property tests, `9` API/workflow integration tests | [backend/tests/](file:///C:/Users/gaura/Desktop/stockAi/backend/tests) |
 | UCI Online Retail II Benchmark | **PASSED** (`15/15` SKUs) | `1,067,371` raw rows streamed; `Customer ID` stripped; Mean Winner MAE `69.39` vs Baseline `74.87`; Mean WAPE `79.75%` vs `85.52%`; Coverage `80.24%`; Sim Fill Rate `98.97%` | [docs/UCI_BENCHMARK_REPORT.md](file:///C:/Users/gaura/Desktop/stockAi/docs/UCI_BENCHMARK_REPORT.md) |
 | Second Independent Dataset E2E Pipeline | **PASSED** (`1/1`) | `8` SKUs, `2` locations (`DEL-WH1`, `PNQ-WH2`), leading-zero `'00412'`, Indian commas `'1,25,000.50'`, `DMY` `04/07/2026`, returns/partial POs, `422 MISSING_PURCHASE_COST` block -> remediation -> approve -> CSV/XLSX/PDF export | [tests/e2e/test_second_dataset_pipeline.py](file:///C:/Users/gaura/Desktop/stockAi/tests/e2e/test_second_dataset_pipeline.py) |
-| Security & Contract Verification Suite | **PASSED** (`6/6`) | Zero secrets in `frontend/dist/`, `=CMD` formula neutralization, SSRF host/IP rejections, `403 FORBIDDEN_EXPORT` viewer denial, `403 TENANT_ACCESS_DENIED` cross-tenant isolation, log redaction | [tests/security/test_security_checks.py](file:///C:/Users/gaura/Desktop/stockAi/tests/security/test_security_checks.py) |
-| Playwright E2E Functional & Network Audit | **PASSED** (0 errors / 0 5xx) | `0` console errors, `0` page errors, `0` HTTP 5xx, `0` unexpected 4xx; Sample Store journey + chart/drawer/CSV export + 12 Tab focus steps verified | [tests/e2e/run_playwright_audit.mjs](file:///C:/Users/gaura/Desktop/stockAi/tests/e2e/run_playwright_audit.mjs) |
-| Playwright Responsive & Visual Inspection | **PASSED** (`41/41` after fixes) | `41/41` viewport-route checks passed (`0px` max horizontal overflow across `1440x900`, `1366x768`, `768x1024`, `390x844`, `360x780`); `3` initial defects fixed and re-verified | [tests/e2e/playwright_audit_report.json](file:///C:/Users/gaura/Desktop/stockAi/tests/e2e/playwright_audit_report.json) |
+| Security & Contract Verification Suite | **PASSED** (`6/6`) | Zero secrets in freshly built `frontend/dist/`, `=CMD` formula neutralization, SSRF host/IP rejections, `403 FORBIDDEN_EXPORT` viewer denial, `403 TENANT_ACCESS_DENIED` cross-tenant isolation, log redaction | [tests/security/test_security_checks.py](file:///C:/Users/gaura/Desktop/stockAi/tests/security/test_security_checks.py) |
+| Playwright E2E, Interactive Prompts & Responsive Audit | **PASSED** (`41/41`) | `0` console errors, `0` page errors, `0` HTTP 5xx, `0` unexpected 4xx; `0px` max horizontal overflow across all 5 viewports (`1440x900`, `1366x768`, `768x1024`, `390x844`, `360x780`); `0` overlaps/clipping | [tests/e2e/run_playwright_audit.mjs](file:///C:/Users/gaura/Desktop/stockAi/tests/e2e/run_playwright_audit.mjs) |
 
-Combined pytest execution across all Python suites (post-fix rerun):
+Combined pytest execution across all Python suites:
 ```text
-pytest backend/tests tests/e2e/test_second_dataset_pipeline.py tests/security/test_security_checks.py -v
--> 41 passed, 1 warning in 42.68s
+PYTHONPATH=backend .venv/Scripts/python.exe -m pytest backend/tests tests/e2e/test_second_dataset_pipeline.py tests/security/test_security_checks.py -v
+-> 41 passed, 1 warning in 39.16s
 ```
 
 ---
@@ -36,7 +37,7 @@ pytest backend/tests tests/e2e/test_second_dataset_pipeline.py tests/security/te
 - **Rolling-Origin Backtest Findings (Top 15 multi-day merchandise SKUs across `steady`, `seasonal`, `intermittent`):**
   - **Mean Winner MAE:** `69.39` vs Baseline `74.87`
   - **Mean Winner WAPE:** `79.75%` vs Baseline `85.52%`
-  - **Mean P10–P90 Coverage:** `80.24%`
+  - **Mean P10–P90 Interval Coverage:** `80.24%`
   - **Simulated Replenishment (explicit synthetic `L=7d`, `R=7d`, `95%` safety stock, `0.60x` median GBP price COGS assumption):** `98.97%` mean fill rate across `15` SKUs.
 
 ---
@@ -56,7 +57,7 @@ pytest backend/tests tests/e2e/test_second_dataset_pipeline.py tests/security/te
 
 ## 3. Security & Contract Verification
 
-All 6 tests in [tests/security/test_security_checks.py](file:///C:/Users/gaura/Desktop/stockAi/tests/security/test_security_checks.py) passed:
+All 6 tests in [tests/security/test_security_checks.py](file:///C:/Users/gaura/Desktop/stockAi/tests/security/test_security_checks.py) passed against the freshly rebuilt `frontend/dist/`:
 1. **`frontend/dist/` & `frontend/src/` secret scan:** Zero matches for `SERVICE_ROLE`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `SHOPIFY_CLIENT_SECRET`, `DATABASE_URL`, `POSTGRES_URL`, `POSTGRES_PASSWORD`, `postgres://`, `postgresql://`, `shpat_`, or any `.env.local` secret value. Confirmed the only `POSTGRES_` identifier in `frontend/dist/assets/vendor-supabase-*.js` is the `@supabase/supabase-js` Realtime enum `POSTGRES_CHANGES`.
 2. **Formula injection neutralization:** Verified `=CMD`, `+cmd`, `@SUM`, `-1+1`, `\t=` are rejected at import (`UNSAFE_SPREADSHEET_FORMULA`) and neutralized with leading `'` in `rejected.csv` as well as CSV & XLSX plan exports while keeping XLSX numeric columns strictly numeric (`int`/`float`).
 3. **Shopify SSRF rejections:** Verified `422 VALIDATION_ERROR` for `127.0.0.1`, `169.254.169.254`, `10.0.0.1`, `[::1]`, `localhost`, `http://...`, `evil.com`, subdomain suffix spoofing (`*.myshopify.com.evil.com`), ports (`:8080`), `@` credentials, and path/query injection both in `validate_shopify_domain` and `POST /api/v1/integrations/shopify/connect`.
@@ -66,20 +67,24 @@ All 6 tests in [tests/security/test_security_checks.py](file:///C:/Users/gaura/D
 
 ---
 
-## 4. Playwright E2E, Keyboard Accessibility & Visual Responsive Verification
+## 4. Playwright E2E, Interactive Prompts & Visual Responsive Audit
 
 - **Runner:** [tests/e2e/run_playwright_audit.mjs](file:///C:/Users/gaura/Desktop/stockAi/tests/e2e/run_playwright_audit.mjs) (Chromium `1234`, local FastAPI uvicorn `127.0.0.1:8000` with isolated `TEST_DATABASE_URL`, Vite `127.0.0.1:5173`).
-- **Runtime Hygiene:** `0` console errors, `0` uncaught page errors, `0` HTTP 5xx, `0` unexpected 4xx across the entire walkthrough and all `41` viewport-route checks.
-- **Functional E2E Coverage:**
-  - Walked `/`, `/sample/overview`, `/sample/inventory`, `/sample/inventory/KM-TEA-250` (SVG chart bounding box verified, `"Data table"` / `"Chart view"` toggle verified, `"Explain forecast"` drawer + rolling backtest table verified), `/sample/forecast-lab`, `/sample/planner` (pinned baseline, changed budget `250000 -> 120000`, selected delayed supplier + `delay = 4`, verified funded spend reacted and CSV export downloaded cleanly), `/sample/suppliers`, `/auth`, `/auth/recovery`.
-  - Keyboard `Tab` navigation sampled `12` sequential focusable controls cleanly; `Escape` closed the Explain drawer.
-- **Viewport Overflow Results (`scrollWidth <= innerWidth` — Post-Fix Re-Verification):**
+- **Runtime Hygiene & Caching:** `0` console errors, `0` uncaught page errors, `0` HTTP 5xx, `0` unexpected 4xx across the entire walkthrough and all `41` viewport-route checks. Confirmed `Cache-Control: public, max-age=60, stale-while-revalidate=300` on `/api/v1/sample/overview`.
+- **Interactive Feature Verification:**
+  - **Landing Page (`/`):** Verified `Interactive Decision Sandbox` preset toggles (`Tight Cash ₹1.2L` / `Normal Week ₹2.5L`), `Golden Case 08` ledger toggle (`Daily Ledger (StockMind)` vs `Naive Period Sum`), and FAQ accordion expansion (`aria-expanded="true"`).
+  - **Global `Ctrl+K` Quick Prompts Modal:** Verified `Control+k` opens modal, filtering by `"120000"` and selecting *"What happens if our weekly cash budget drops to ₹1,20,000?"* navigates to `/sample/planner?budget=120000` and updates `Order Recommendations`, and pressing `Control+k` + `Escape` dismisses cleanly.
+  - **Quick Scenario Prompt Chips:** Verified clicking `Tight Cash ₹1.2L`, `Festive +25% Spike`, and `Reset Baseline` chips on `/sample/overview` and `/sample/planner` (both `1440x900` desktop and `360x780` mobile) updates simulation inputs, triggers toast notifications cleanly, and maintains `0px` horizontal overflow.
+  - **Full Sample Store & Auth Flow:** Walked `/`, `/sample/overview`, `/sample/inventory`, `/sample/inventory/KM-TEA-250` (SVG chart bounding box, `"Data table"` / `"Chart view"` toggle, `"Explain forecast"` drawer + rolling backtest table), `/sample/forecast-lab`, `/sample/planner` (pinned baseline, budget & delay simulation, CSV download), `/sample/suppliers`, `/auth`, and `/auth/recovery`. Keyboard `Tab` navigation sampled `12` sequential focusable controls cleanly.
+- **Viewport Overflow Matrix (`scrollWidth <= innerWidth`):**
   - `1440x900` (9 routes): **9/9 passed** (`0px` overflow)
   - `1366x768` (8 routes): **8/8 passed** (`0px` overflow)
   - `768x1024` (8 routes): **8/8 passed** (`0px` overflow)
   - `390x844` (8 routes): **8/8 passed** (`0px` overflow)
-  - `360x780` (8 routes): **8/8 passed** (`0px` overflow)
-- **Saved Screenshots (`docs/screenshots/`):**
+  - `360x780` (8 routes): **8/8 passed** (`0px` overflow — including after quick prompt chip interaction)
+  - **Total:** `41/41` checks passed, `0` layout violations, `maxOverflowPx = 0`.
+- **Saved & Visually Inspected Screenshots (`docs/screenshots/`):**
+  - [desktop_home.png](file:///C:/Users/gaura/Desktop/stockAi/docs/screenshots/desktop_home.png)
   - [desktop_sample_overview.png](file:///C:/Users/gaura/Desktop/stockAi/docs/screenshots/desktop_sample_overview.png)
   - [desktop_sku_detail.png](file:///C:/Users/gaura/Desktop/stockAi/docs/screenshots/desktop_sku_detail.png)
   - [desktop_sku_explain_drawer.png](file:///C:/Users/gaura/Desktop/stockAi/docs/screenshots/desktop_sku_explain_drawer.png)
@@ -89,18 +94,9 @@ All 6 tests in [tests/security/test_security_checks.py](file:///C:/Users/gaura/D
 
 ---
 
-## 5. Defects Identified & Fixed (Verified in Re-Run)
+## 5. Previous Defects Verification Status
 
-Three real reproducible defects were identified by QA, fixed by Lead, and re-verified as **RESOLVED** (`41/41` pytest passed, `41/41` Playwright viewport checks passed with `0px` overflow):
-
-1. **Defect #1 — Mobile Horizontal Overflow & Clipped Header CTA on `/` (`390x844` & `360x780`):**
-   - **Location:** `frontend/src/pages/HomePage.tsx` (lines 47–76)
-   - **Resolution:** Hid redundant header `"Sample Store"` text link below `sm` (hero retains primary `"Explore sample store"` CTA) and tightened header spacing -> **0px overflow verified**.
-
-2. **Defect #2 — Mobile Horizontal Overflow & Clipped Action Bar on `/sample/planner` (`390x844` & `360x780`):**
-   - **Location:** `frontend/src/components/ui/Card.tsx` (line 45 `CardHeader` `actions`) & `frontend/src/pages/PlannerPage.tsx`
-   - **Resolution:** Replaced `shrink-0` on `CardHeader` `actions` with `flex-wrap max-w-full min-w-0` -> **0px overflow verified**.
-
-3. **Defect #3 — Contradictory Data Readiness Badge in Sample Overview (`backend/app/domain/sample_store.py`):**
-   - **Location:** `backend/app/domain/sample_store.py` (line 1365)
-   - **Resolution:** Computed `"can_approve_purchase_plan": skus_missing_cost == 0` -> **verified `"Action required before approval"` badge renders consistently**.
+All 3 defects identified in the prior QA pass were verified **FIXED** in this pass:
+1. **Defect #1 (Mobile Header Overflow on `/` at `390x844` & `360x780`):** **VERIFIED FIXED** (`scrollWidth == innerWidth`, `0px` overflow).
+2. **Defect #2 (Mobile `CardHeader` Action Overflow on `/sample/planner` at `390x844` & `360x780`):** **VERIFIED FIXED** (tabs & `"Flat table"` button wrap cleanly inside card border; `0px` overflow in `docs/screenshots/mobile_planner_360x780.png`).
+3. **Defect #3 (Sample Overview Data Readiness Badge Contradiction):** **VERIFIED FIXED** (`Action required before approval` amber badge aligns with `2 SKU(s) missing unit_cost_minor` in `docs/screenshots/desktop_sample_overview.png` and `docs/screenshots/mobile_overview_390x844.png`).

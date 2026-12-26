@@ -1,7 +1,15 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, HelpCircle, History, PackageCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  HelpCircle,
+  History,
+  PackageCheck,
+} from 'lucide-react';
 import { apiFetch, buildQueryString } from '../lib/api';
 import {
   formatDate,
@@ -48,6 +56,7 @@ export function SkuDetailPage({ isSampleMode = false }: { isSampleMode?: boolean
         skipAuth: isSampleMode,
       }),
     enabled: Boolean(decodedSku),
+    placeholderData: (prev) => (prev && prev.sku === decodedSku ? prev : undefined),
   });
 
   if (detailQuery.isLoading) {
@@ -272,6 +281,73 @@ export function SkuDetailPage({ isSampleMode = false }: { isSampleMode?: boolean
           </div>
         </div>
       </div>
+
+      {/* Recommended Next Action Callout */}
+      {(() => {
+        const isExpedite = rep.status_flag === 'expedite_or_transfer' || Boolean(rep.earliest_shortfall_date);
+        const isMissingCost = rep.status_flag === 'blocked_missing_cost';
+        const needsOrder = Number(rep.recommended_order_qty ?? 0) > 0;
+        const toneClass = isExpedite || isMissingCost
+          ? 'border-[#F1BCC2] bg-[#FCECEF]/70 text-[#B32635]'
+          : needsOrder
+            ? 'border-[#B2DDD6] bg-[#E6F4F2]/70 text-[#00554B]'
+            : 'border-[#D5E0DD] bg-[#FAFDFC] text-[#25434D]';
+        return (
+          <div
+            className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3 text-xs ${toneClass}`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              {isExpedite || isMissingCost ? (
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#006C60]" />
+              )}
+              <div className="space-y-0.5">
+                <div className="font-semibold text-sm text-[#102A33]">
+                  {isMissingCost
+                    ? 'Action required: Add supplier unit cost before ordering'
+                    : isExpedite
+                      ? `Expedite or transfer needed — projected shortfall ${
+                          rep.earliest_shortfall_date ? formatDate(rep.earliest_shortfall_date) : 'inside lead time'
+                        }`
+                      : needsOrder
+                        ? `Recommended replenishment: ${formatQty(
+                            rep.recommended_order_qty,
+                            rep.purchase_unit,
+                            data.currency
+                          )}`
+                        : 'Stock adequately covers protection period'}
+                </div>
+                <p className="text-[#25434D]">
+                  {isMissingCost
+                    ? 'Missing unit_cost_minor blocks constrained budget optimization and purchase approval.'
+                    : isExpedite
+                      ? `${formatQty(rep.uncovered_units, rep.base_unit, data.currency)} uncovered before PO arrival.${
+                          rep.latest_feasible_order_date
+                            ? ` Latest feasible order date: ${formatDate(rep.latest_feasible_order_date)}.`
+                            : ''
+                        }`
+                      : needsOrder
+                        ? `Estimated line spend ${formatMoneyMinor(rep.line_cost_minor, data.currency)}${
+                            rep.latest_feasible_order_date
+                              ? ` · Place order by ${formatDate(rep.latest_feasible_order_date)}.`
+                              : '.'
+                          }`
+                        : 'No immediate purchase order required under current demand and scheduled receipts.'}
+                </p>
+              </div>
+            </div>
+
+            <Link
+              to={`${prefix}/planner`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#BACBC6] bg-white px-3 py-1.5 text-xs font-medium text-[#102A33] hover:bg-[#EDF3F1] shrink-0 transition-colors"
+            >
+              Review in Purchase Planner
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        );
+      })()}
 
       {/* Forecast & Actual Sales Chart */}
       <Card>

@@ -26,6 +26,7 @@ import { ErrorBanner } from '../components/ui/DataState';
 import { Dialog, DialogContent, DialogTrigger } from '../components/ui/Dialog';
 import { Input, Label, Select } from '../components/ui/Select';
 import { PageSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 export function SettingsPage() {
   const {
@@ -39,6 +40,7 @@ export function SettingsPage() {
     revokeOtherSessions,
   } = useAuth();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const isOwner = role === 'owner';
   const orgId = activeWorkspace?.id ?? '';
@@ -126,6 +128,7 @@ export function SettingsPage() {
     onSuccess: async () => {
       setSettingsErr(null);
       setSettingsMsg('Workspace settings saved.');
+      toast({ title: 'Workspace policy settings saved', tone: 'teal' });
       await refreshMe();
     },
     onError: (err) => setSettingsErr(err),
@@ -220,6 +223,11 @@ export function SettingsPage() {
     try {
       await revokeOtherSessions();
       setRevokeDone(true);
+      toast({
+        title: 'Other sessions revoked',
+        description: 'Prior access tokens invalidated immediately.',
+        tone: 'teal',
+      });
     } catch (err) {
       setSettingsErr(err);
     } finally {
@@ -630,6 +638,11 @@ export function SettingsPage() {
                       onClick={() => {
                         void navigator.clipboard.writeText(inviteShareUrl);
                         setCopiedLink(true);
+                        toast({
+                          title: 'Invite link copied',
+                          description: 'Share this single-use token URL with your teammate.',
+                          tone: 'blue',
+                        });
                       }}
                     >
                       {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}

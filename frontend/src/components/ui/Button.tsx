@@ -17,7 +17,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   secondary:
     'bg-[#102A33] text-white hover:bg-[#1A3E4B] border border-transparent shadow-xs disabled:bg-[#102A33]/50',
   outline:
-    'bg-white text-[#102A33] border border-[#BACBC6] hover:bg-[#EDF3F1] disabled:bg-white/60 disabled:text-[#5B747C]',
+    'bg-white text-[#102A33] border border-[#BACBC6] hover:bg-[#EDF3F1] hover:border-[#9EB4AE] disabled:bg-white/60 disabled:text-[#5B747C]',
   ghost:
     'bg-transparent text-[#25434D] border border-transparent hover:bg-[#EDF3F1] disabled:text-[#5B747C]',
   danger:
@@ -38,7 +38,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         disabled={disabled || loading}
         className={cn(
-          'inline-flex items-center justify-center font-medium transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap',
+          'inline-flex items-center justify-center font-medium transition-all duration-150 active:scale-[0.98] disabled:active:scale-100 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap',
           VARIANT_CLASSES[variant],
           SIZE_CLASSES[size],
           className

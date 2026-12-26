@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Award, Play, RefreshCw, Square, Upload } from 'lucide-react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Award, Info, Play, RefreshCw, Square, Upload } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch, buildQueryString, newIdempotencyKey } from '../lib/api';
 import {
@@ -16,12 +16,15 @@ import { Badge, ConfidenceBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardHeader } from '../components/ui/Card';
 import { EmptyState, ErrorBanner } from '../components/ui/DataState';
+import { AnimatedMeter } from '../components/ui/Motion';
 import { Input, Label, Select } from '../components/ui/Select';
 import { PageSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 export function ForecastLabPage({ isSampleMode = false }: { isSampleMode?: boolean }) {
   const { role, activeWorkspace } = useAuth();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const prefix = isSampleMode ? '/sample' : '';
   const currency = activeWorkspace?.currency ?? 'INR';
@@ -47,6 +50,7 @@ export function ForecastLabPage({ isSampleMode = false }: { isSampleMode?: boole
         isSampleMode ? `/api/v1/sample/forecast-lab${qs}` : `/api/v1/backtests${qs}`,
         { skipAuth: isSampleMode }
       ),
+    placeholderData: keepPreviousData,
   });
 
   const jobQuery = useQuery<JobStatusResponse, Error>({
@@ -78,6 +82,11 @@ export function ForecastLabPage({ isSampleMode = false }: { isSampleMode?: boole
       if (res.job_id) {
         setActiveJobId(res.job_id);
       }
+      toast({
+        title: 'Rolling backtest queued',
+        description: `Evaluating ${horizonDays}-day horizon cleanly with zero target leakage.`,
+        tone: 'blue',
+      });
       void queryClient.invalidateQueries({ queryKey: ['forecast-lab'] });
     },
     onError: (err) => setRunError(err),
@@ -444,6 +453,38 @@ export function ForecastLabPage({ isSampleMode = false }: { isSampleMode?: boole
               description="Signed bias = mean(forecast - actual): positive values indicate overforecasting. WAPE shows 'Unavailable' when actual sum = 0."
             />
             <div className="p-4 sm:p-5 space-y-5">
+              {/* Inline Metric Explainers */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px]">
+                <div className="rounded-lg border border-[#D5E0DD] bg-[#FAFDFC] px-3 py-2 flex items-start gap-2">
+                  <Info className="h-3.5 w-3.5 text-[#315AC3] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-[#102A33]">WAPE:</strong>{' '}
+                    <span className="text-[#415B63]">
+                      Volume-weighted absolute error. Shows &ldquo;Unavailable&rdquo; when actual
+                      sum is 0.
+                    </span>
+                  </span>
+                </div>
+                <div className="rounded-lg border border-[#D5E0DD] bg-[#FAFDFC] px-3 py-2 flex items-start gap-2">
+                  <Info className="h-3.5 w-3.5 text-[#006C60] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-[#102A33]">Signed Bias:</strong>{' '}
+                    <span className="text-[#415B63]">
+                      mean(forecast − actual). Positive = overforecasting; negative = underforecasting.
+                    </span>
+                  </span>
+                </div>
+                <div className="rounded-lg border border-[#D5E0DD] bg-[#FAFDFC] px-3 py-2 flex items-start gap-2">
+                  <Info className="h-3.5 w-3.5 text-[#875000] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-[#102A33]">P10–P90 Coverage:</strong>{' '}
+                    <span className="text-[#415B63]">
+                      Share of realized days inside prediction band (80% nominal calibration target).
+                    </span>
+                  </span>
+                </div>
+              </div>
+
               {/* Clean horizontal MAE bars */}
               <div className="space-y-2.5">
                 <div className="text-xs font-semibold text-[#25434D]">
@@ -460,12 +501,11 @@ export function ForecastLabPage({ isSampleMode = false }: { isSampleMode?: boole
                         <div className="col-span-4 sm:col-span-3 truncate font-medium text-[#102A33]">
                           {m.model_name}
                         </div>
-                        <div className="col-span-6 sm:col-span-7 h-5 rounded bg-[#EDF3F1] overflow-hidden">
-                          <div
-                            className={`h-full rounded ${
-                              m.is_winner ? 'bg-[#006C60]' : 'bg-[#315AC3]/75'
-                            }`}
-                            style={{ width: `${pct}%` }}
+                        <div className="col-span-6 sm:col-span-7">
+                          <AnimatedMeter
+                            pct={pct}
+                            tone={m.is_winner ? 'teal' : 'blue'}
+                            heightClass="h-4"
                           />
                         </div>
                         <div className="col-span-2 text-right font-semibold text-[#102A33]">

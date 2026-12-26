@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Bell,
@@ -12,6 +13,7 @@ import {
   Menu,
   Package,
   Settings,
+  Sparkles,
   Store,
   Truck,
   Upload,
@@ -19,10 +21,13 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { apiFetch } from '../lib/api';
 import { cn } from '../lib/format';
 import { BrandLockup } from './BrandMark';
+import { CommandPromptModal } from './CommandPromptModal';
 import { Badge, RoleBadge } from './ui/Badge';
 import { Button } from './ui/Button';
+import { PageTransition } from './ui/Motion';
 
 interface NavItem {
   label: string;
@@ -66,6 +71,8 @@ export function AppShell({
 
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
+  const isFetchingCount = useIsFetching();
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -75,6 +82,7 @@ export function AppShell({
     }
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -92,6 +100,47 @@ export function AppShell({
     });
   };
 
+  const prefetchSampleRoute = useCallback(
+    (targetPath: string) => {
+      if (!isSampleMode) return;
+      if (targetPath === '/sample/overview') {
+        void queryClient.prefetchQuery({
+          queryKey: ['overview', 'sample', {}],
+          queryFn: () => apiFetch('/api/v1/sample/overview', { skipAuth: true }),
+          staleTime: 30_000,
+        });
+      } else if (targetPath === '/sample/inventory') {
+        void queryClient.prefetchQuery({
+          queryKey: [
+            'inventory',
+            'sample',
+            '?sort_by=days_to_shortage&sort_dir=asc&page=1&page_size=25',
+          ],
+          queryFn: () =>
+            apiFetch(
+              '/api/v1/sample/inventory?sort_by=days_to_shortage&sort_dir=asc&page=1&page_size=25',
+              { skipAuth: true }
+            ),
+          staleTime: 30_000,
+        });
+      } else if (targetPath === '/sample/forecast-lab') {
+        void queryClient.prefetchQuery({
+          queryKey: ['forecast-lab', 'sample', '?horizon_days=14'],
+          queryFn: () =>
+            apiFetch('/api/v1/sample/forecast-lab?horizon_days=14', { skipAuth: true }),
+          staleTime: 30_000,
+        });
+      } else if (targetPath === '/sample/suppliers') {
+        void queryClient.prefetchQuery({
+          queryKey: ['suppliers', 'sample'],
+          queryFn: () => apiFetch('/api/v1/sample/suppliers', { skipAuth: true }),
+          staleTime: 30_000,
+        });
+      }
+    },
+    [isSampleMode, queryClient]
+  );
+
   const visibleNavItems = isSampleMode
     ? NAV_ITEMS.filter((item) => item.sampleSupported).map((item) => ({
         ...item,
@@ -107,11 +156,13 @@ export function AppShell({
           <NavLink
             key={item.to}
             to={item.to}
+            onMouseEnter={() => prefetchSampleRoute(item.to)}
+            onFocus={() => prefetchSampleRoute(item.to)}
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150',
                 isActive
-                  ? 'bg-[#E6F4F2] text-[#00554B]'
+                  ? 'bg-[#E6F4F2] text-[#00554B] shadow-[inset_2px_0_0_#006C60]'
                   : 'text-[#25434D] hover:bg-[#EDF3F1] hover:text-[#102A33]',
                 !isMobile && collapsed && 'justify-center px-2'
               )
@@ -128,6 +179,16 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-[#F5F8F7] text-[#102A33] flex">
+      {/* Global Non-Blocking Fetch Progress Shimmer */}
+      {isFetchingCount > 0 && (
+        <div
+          aria-hidden="true"
+          className="fixed top-0 left-0 right-0 h-0.5 z-50 bg-[#E6F4F2] overflow-hidden pointer-events-none"
+        >
+          <div className="h-full w-1/3 bg-[#006C60] animate-sm-progress" />
+        </div>
+      )}
+
       {/* Desktop Sidebar */}
       <aside
         className={cn(
@@ -146,7 +207,7 @@ export function AppShell({
             type="button"
             onClick={toggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="rounded-md p-1.5 text-[#415B63] hover:bg-[#EDF3F1] hover:text-[#102A33] cursor-pointer"
+            className="rounded-md p-1.5 text-[#415B63] hover:bg-[#EDF3F1] hover:text-[#102A33] cursor-pointer transition-colors"
           >
             {collapsed ? (
               <ChevronRight className="h-4 w-4" />
@@ -198,6 +259,30 @@ export function AppShell({
           </div>
         )}
 
+        {/* Quick Decision Prompts Trigger */}
+        <div className="px-2.5 pt-3">
+          <button
+            type="button"
+            onClick={() => setPromptOpen(true)}
+            aria-label="Quick prompts"
+            title="Quick prompts (Ctrl+K or /)"
+            className={cn(
+              'w-full flex items-center justify-between gap-2 rounded-lg border border-[#D5E0DD] bg-[#FAFDFC] px-2.5 py-2 text-xs font-medium text-[#25434D] hover:bg-[#E6F4F2] hover:border-[#B2DDD6] hover:text-[#00554B] transition-colors cursor-pointer',
+              collapsed && 'justify-center px-2'
+            )}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Sparkles className="h-3.5 w-3.5 text-[#006C60] shrink-0" aria-hidden="true" />
+              {!collapsed && <span className="truncate">Quick prompts</span>}
+            </span>
+            {!collapsed && (
+              <kbd className="rounded border border-[#D5E0DD] bg-white px-1.5 py-0.5 text-[10px] font-mono text-[#415B63]">
+                ⌘K
+              </kbd>
+            )}
+          </button>
+        </div>
+
         {renderNavLinks(false)}
 
         <div className="border-t border-[#EDF3F1] p-3">
@@ -247,7 +332,7 @@ export function AppShell({
                 }}
                 aria-label="Sign out"
                 title="Sign out"
-                className="rounded-md p-1.5 text-[#415B63] hover:bg-[#FCECEF] hover:text-[#B32635] cursor-pointer"
+                className="rounded-md p-1.5 text-[#415B63] hover:bg-[#FCECEF] hover:text-[#B32635] cursor-pointer transition-colors"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -260,7 +345,7 @@ export function AppShell({
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-[#102A33]/40"
+            className="fixed inset-0 bg-[#102A33]/40 animate-sm-overlay-in"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
@@ -286,6 +371,21 @@ export function AppShell({
                 </div>
               </div>
             )}
+
+            <div className="px-3 pt-3">
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setPromptOpen(true);
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#006C60]" />
+                Quick decision prompts
+              </Button>
+            </div>
 
             {renderNavLinks(true)}
 
@@ -375,14 +475,14 @@ export function AppShell({
           </div>
         )}
 
-        {/* Mobile Top Bar */}
-        <header className="lg:hidden sticky top-0 z-30 h-14 bg-white border-b border-[#D5E0DD] px-4 flex items-center justify-between gap-3">
+        {/* Mobile / Tablet Top Bar (kept compact on 360px to prevent header overlap) */}
+        <header className="lg:hidden sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-sm border-b border-[#D5E0DD] px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               aria-label="Open navigation menu"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-md p-1.5 text-[#102A33] hover:bg-[#EDF3F1] -ml-1.5"
+              className="rounded-md p-1.5 text-[#102A33] hover:bg-[#EDF3F1] -ml-1.5 shrink-0"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -391,15 +491,32 @@ export function AppShell({
             />
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {!isSampleMode && activeWorkspace && <Badge tone="neutral">{activeWorkspace.currency}</Badge>}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPromptOpen(true)}
+              className="hidden sm:inline-flex"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#006C60]" />
+              Quick prompts
+            </Button>
+            {!isSampleMode && activeWorkspace && (
+              <Badge tone="neutral">{activeWorkspace.currency}</Badge>
+            )}
             {!isSampleMode && role && <RoleBadge role={role} />}
           </div>
         </header>
 
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5 sm:py-6">
-          {children}
+          <PageTransition key={location.pathname}>{children}</PageTransition>
         </main>
       </div>
+
+      <CommandPromptModal
+        open={promptOpen}
+        onOpenChange={setPromptOpen}
+        isSampleMode={isSampleMode}
+      />
     </div>
   );
 }

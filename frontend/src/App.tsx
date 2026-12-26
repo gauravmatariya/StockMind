@@ -8,6 +8,7 @@ import { WorkspaceWizard } from './components/WorkspaceWizard';
 import { Button } from './components/ui/Button';
 import { ErrorBanner } from './components/ui/DataState';
 import { PageSkeleton } from './components/ui/Skeleton';
+import { ToastProvider } from './components/ui/Toast';
 import { AlertsPage } from './pages/AlertsPage';
 import { AuthPage, InvitePage, RecoveryPage } from './pages/AuthPage';
 import { ForecastLabPage } from './pages/ForecastLabPage';
@@ -23,7 +24,7 @@ import { SuppliersPage } from './pages/SuppliersPage';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 20_000,
+      staleTime: 30_000,
       refetchOnWindowFocus: false,
       retry: 1,
     },
@@ -105,142 +106,144 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            {/* Public / Auth Routes */}
-            <Route path="/" element={<HomePage />} />
-            <Route path="/auth" element={<AuthPage />} />
-            <Route path="/auth/recovery" element={<RecoveryPage />} />
-            <Route path="/invite" element={<InvitePage />} />
+        <ToastProvider>
+          <BrowserRouter>
+            <Routes>
+              {/* Public / Auth Routes */}
+              <Route path="/" element={<HomePage />} />
+              <Route path="/auth" element={<AuthPage />} />
+              <Route path="/auth/recovery" element={<RecoveryPage />} />
+              <Route path="/invite" element={<InvitePage />} />
 
-            {/* Isolated Sample Store Mode */}
-            <Route path="/sample" element={<Navigate to="/sample/overview" replace />} />
-            <Route
-              path="/sample/overview"
-              element={
-                <AppShell isSampleMode>
-                  <OverviewPage isSampleMode />
-                </AppShell>
-              }
-            />
-            <Route
-              path="/sample/inventory"
-              element={
-                <AppShell isSampleMode>
-                  <InventoryPage isSampleMode />
-                </AppShell>
-              }
-            />
-            <Route
-              path="/sample/inventory/:sku"
-              element={
-                <AppShell isSampleMode>
-                  <SkuDetailPage isSampleMode />
-                </AppShell>
-              }
-            />
-            <Route
-              path="/sample/forecast-lab"
-              element={
-                <AppShell isSampleMode>
-                  <ForecastLabPage isSampleMode />
-                </AppShell>
-              }
-            />
-            <Route
-              path="/sample/planner"
-              element={
-                <AppShell isSampleMode>
-                  <PlannerPage isSampleMode />
-                </AppShell>
-              }
-            />
-            <Route
-              path="/sample/suppliers"
-              element={
-                <AppShell isSampleMode>
-                  <SuppliersPage isSampleMode />
-                </AppShell>
-              }
-            />
+              {/* Isolated Sample Store Mode */}
+              <Route path="/sample" element={<Navigate to="/sample/overview" replace />} />
+              <Route
+                path="/sample/overview"
+                element={
+                  <AppShell isSampleMode>
+                    <OverviewPage isSampleMode />
+                  </AppShell>
+                }
+              />
+              <Route
+                path="/sample/inventory"
+                element={
+                  <AppShell isSampleMode>
+                    <InventoryPage isSampleMode />
+                  </AppShell>
+                }
+              />
+              <Route
+                path="/sample/inventory/:sku"
+                element={
+                  <AppShell isSampleMode>
+                    <SkuDetailPage isSampleMode />
+                  </AppShell>
+                }
+              />
+              <Route
+                path="/sample/forecast-lab"
+                element={
+                  <AppShell isSampleMode>
+                    <ForecastLabPage isSampleMode />
+                  </AppShell>
+                }
+              />
+              <Route
+                path="/sample/planner"
+                element={
+                  <AppShell isSampleMode>
+                    <PlannerPage isSampleMode />
+                  </AppShell>
+                }
+              />
+              <Route
+                path="/sample/suppliers"
+                element={
+                  <AppShell isSampleMode>
+                    <SuppliersPage isSampleMode />
+                  </AppShell>
+                }
+              />
 
-            {/* Authenticated Workspace Routes */}
-            <Route
-              path="/overview"
-              element={
-                <RequireWorkspace>
-                  <OverviewPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/inventory"
-              element={
-                <RequireWorkspace>
-                  <InventoryPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/inventory/:sku"
-              element={
-                <RequireWorkspace>
-                  <SkuDetailPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/forecast-lab"
-              element={
-                <RequireWorkspace>
-                  <ForecastLabPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/planner"
-              element={
-                <RequireWorkspace>
-                  <PlannerPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/suppliers"
-              element={
-                <RequireWorkspace>
-                  <SuppliersPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/imports"
-              element={
-                <RequireWorkspace>
-                  <ImportsPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/alerts"
-              element={
-                <RequireWorkspace>
-                  <AlertsPage />
-                </RequireWorkspace>
-              }
-            />
-            <Route
-              path="/settings"
-              element={
-                <RequireWorkspace>
-                  <SettingsPage />
-                </RequireWorkspace>
-              }
-            />
+              {/* Authenticated Workspace Routes */}
+              <Route
+                path="/overview"
+                element={
+                  <RequireWorkspace>
+                    <OverviewPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/inventory"
+                element={
+                  <RequireWorkspace>
+                    <InventoryPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/inventory/:sku"
+                element={
+                  <RequireWorkspace>
+                    <SkuDetailPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/forecast-lab"
+                element={
+                  <RequireWorkspace>
+                    <ForecastLabPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/planner"
+                element={
+                  <RequireWorkspace>
+                    <PlannerPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/suppliers"
+                element={
+                  <RequireWorkspace>
+                    <SuppliersPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/imports"
+                element={
+                  <RequireWorkspace>
+                    <ImportsPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/alerts"
+                element={
+                  <RequireWorkspace>
+                    <AlertsPage />
+                  </RequireWorkspace>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <RequireWorkspace>
+                    <SettingsPage />
+                  </RequireWorkspace>
+                }
+              />
 
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </BrowserRouter>
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </BrowserRouter>
+        </ToastProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

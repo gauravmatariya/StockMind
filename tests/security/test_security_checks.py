@@ -272,12 +272,12 @@ def test_formula_injection_neutralization_imports_and_exports(sec_client: dict[s
 
     # Import CSV containing formula payloads -> rejected & neutralized in rejected.csv
     evil_csv = (
-        "external_line_id,sale_date,sku,location_code,quantity,unit,currency,status\n"
-        "F-1,2026-12-10,=CMD|'/C calc'!A0,BLR-1,5,pack,INR,sold\n"
-        "F-2,2026-12-10,+cmd|' /C calc'!A0,BLR-1,5,pack,INR,sold\n"
-        "F-3,2026-12-10,@SUM(1+1)*cmd,BLR-1,5,pack,INR,sold\n"
-        "OK-1,2026-12-10,SAFE-SKU-1,BLR-1,10,pack,INR,sold\n"
-    ).encode("utf-8")
+        b"external_line_id,sale_date,sku,location_code,quantity,unit,currency,status\n"
+        b"F-1,2026-12-10,=CMD|'/C calc'!A0,BLR-1,5,pack,INR,sold\n"
+        b"F-2,2026-12-10,+cmd|' /C calc'!A0,BLR-1,5,pack,INR,sold\n"
+        b"F-3,2026-12-10,@SUM(1+1)*cmd,BLR-1,5,pack,INR,sold\n"
+        b"OK-1,2026-12-10,SAFE-SKU-1,BLR-1,10,pack,INR,sold\n"
+    )
 
     up = client.post(
         "/api/v1/imports",

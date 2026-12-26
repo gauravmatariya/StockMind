@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { AlertCircle, ArrowUpDown, ChevronLeft, ChevronRight, Search, Upload } from 'lucide-react';
 import { apiFetch, buildQueryString } from '../lib/api';
-import { formatDate, formatDateTime, formatMoneyMinor, formatNumber, formatQty } from '../lib/format';
+import {
+  cn,
+  formatDate,
+  formatDateTime,
+  formatMoneyMinor,
+  formatNumber,
+  formatQty,
+} from '../lib/format';
 import type { InventoryResponse } from '../types/api';
 import { Badge, StatusFlagBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -12,21 +19,47 @@ import { EmptyState, ErrorBanner } from '../components/ui/DataState';
 import { Input, Label, Select } from '../components/ui/Select';
 import { PageSkeleton } from '../components/ui/Skeleton';
 
+const STATUS_CHIPS = [
+  { value: '', label: 'All SKUs' },
+  { value: 'expedite_or_transfer', label: 'Expedite / Transfer' },
+  { value: 'blocked_missing_cost', label: 'Missing Cost' },
+  { value: 'deferred', label: 'Deferred' },
+  { value: 'ok', label: 'Funded / OK' },
+];
+
 export function InventoryPage({ isSampleMode = false }: { isSampleMode?: boolean }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const prefix = isSampleMode ? '/sample' : '';
   const endpointBase = isSampleMode ? '/api/v1/sample/inventory' : '/api/v1/inventory';
 
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
-  const [locationCode, setLocationCode] = useState('');
-  const [supplierCode, setSupplierCode] = useState('');
-  const [category, setCategory] = useState('');
-  const [status, setStatus] = useState('');
+  const [searchInput, setSearchInput] = useState(() => searchParams.get('search') ?? '');
+  const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
+  const [locationCode, setLocationCode] = useState(() => searchParams.get('location_code') ?? '');
+  const [supplierCode, setSupplierCode] = useState(() => searchParams.get('supplier_code') ?? '');
+  const [category, setCategory] = useState(() => searchParams.get('category') ?? '');
+  const [status, setStatus] = useState(() => searchParams.get('status') ?? '');
   const [sortBy, setSortBy] = useState('days_to_shortage');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
   const pageSize = 25;
+
+  useEffect(() => {
+    const qSearch = searchParams.get('search');
+    const qStatus = searchParams.get('status');
+    const qLoc = searchParams.get('location_code');
+    const qSup = searchParams.get('supplier_code');
+    const qCat = searchParams.get('category');
+    if (qSearch !== null) {
+      setSearchInput(qSearch);
+      setSearch(qSearch);
+    }
+    if (qStatus !== null) setStatus(qStatus);
+    if (qLoc !== null) setLocationCode(qLoc);
+    if (qSup !== null) setSupplierCode(qSup);
+    if (qCat !== null) setCategory(qCat);
+    setPage(1);
+  }, [searchParams]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -54,6 +87,7 @@ export function InventoryPage({ isSampleMode = false }: { isSampleMode?: boolean
       apiFetch<InventoryResponse>(`${endpointBase}${queryStr}`, {
         skipAuth: isSampleMode,
       }),
+    placeholderData: keepPreviousData,
   });
 
   const toggleSort = (col: string) => {
@@ -211,6 +245,33 @@ export function InventoryPage({ isSampleMode = false }: { isSampleMode?: boolean
               className="w-full"
             />
           </div>
+        </div>
+
+        <div className="mt-3 pt-3 border-t border-[#EDF3F1] flex flex-wrap items-center gap-1.5">
+          {STATUS_CHIPS.map((chip) => {
+            const active = status === chip.value;
+            return (
+              <button
+                key={chip.value || 'all'}
+                type="button"
+                onClick={() => {
+                  setStatus(chip.value);
+                  setPage(1);
+                }}
+                className={cn(
+                  'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                  active
+                    ? 'bg-[#102A33] text-white border-[#102A33]'
+                    : 'bg-[#FAFDFC] text-[#25434D] border-[#D5E0DD] hover:bg-[#EDF3F1]'
+                )}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+          {inventoryQuery.isFetching && (
+            <span className="ml-auto text-[11px] text-[#006C60] font-medium">Updating…</span>
+          )}
         </div>
       </Card>
 

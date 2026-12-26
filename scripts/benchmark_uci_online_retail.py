@@ -24,12 +24,11 @@ import sys
 import urllib.request
 import zipfile
 from collections import Counter, defaultdict
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import openpyxl
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +37,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.contracts import ForecastSkuInput, SalesObservation  # noqa: E402
-from app.forecasting.engine import _simulate_replenishment_impact, forecast_sku  # noqa: E402
+from app.forecasting.engine import forecast_sku  # noqa: E402
 
 UCI_URL = "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip"
 DOWNLOAD_DIR = REPO_ROOT / "data" / "downloads"

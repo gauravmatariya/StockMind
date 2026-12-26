@@ -277,16 +277,71 @@ async function main() {
     // ------------------------------------------------------------------
     await page.goto(`${WEB_BASE}/`, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: /What should you reorder this week/i }).waitFor();
+    await page.waitForSelector('text=Interactive Decision Sandbox');
+
+    // Home Decision Sandbox preset toggle check
+    await page.getByRole('button', { name: /Tight Cash ₹1\.2L/i }).click();
+    await page.waitForSelector('text=HiGHS MILP prioritizes highest margin');
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: /Normal Week ₹2\.5L/i }).click();
+    await page.waitForSelector('text=Baseline weekly cash cap across Bengaluru');
+    await page.waitForLoadState('networkidle');
+
+    // Home Golden Case 08 Ledger toggle check (Daily Ledger <-> Naive Period Sum)
+    await page.getByRole('button', { name: /Naive Period Sum/i }).click();
+    await page.waitForSelector('text=Naive Period Equation: 30 (Opening) + 50 (PO)');
+    await page.getByRole('button', { name: /Daily Ledger \(StockMind\)/i }).click();
+    await page.waitForSelector('text=StockMind catches the 20 uncovered units');
+
+    // Home FAQ accordion expansion check
+    const coldStartFaqBtn = page.getByRole('button', {
+      name: /What happens for new SKUs with fewer than 14 days/i,
+    });
+    assert.equal(await coldStartFaqBtn.getAttribute('aria-expanded'), 'false');
+    await coldStartFaqBtn.click();
+    assert.equal(await coldStartFaqBtn.getAttribute('aria-expanded'), 'true');
+    await page.waitForSelector('text=unreliable P10–P90 quantile bands are automatically hidden');
+
     viewportChecks.push({
       route: '/',
       ...(await checkLayoutAndOverflow(page, '/', { width: 1440, height: 900 }, layoutViolations)),
     });
+    const homeShot = path.join(SCREENSHOT_DIR, 'desktop_home.png');
+    await page.screenshot({ path: homeShot, fullPage: true });
+    screenshots.push(homeShot);
+
+    // Verify Cache-Control header on /api/v1/sample/overview
+    const sampleCacheRes = await page.request.get(`${API_BASE}/api/v1/sample/overview`);
+    assert.equal(sampleCacheRes.status(), 200);
+    assert(
+      (sampleCacheRes.headers()['cache-control'] || '').includes('max-age=60'),
+      `Expected Cache-Control max-age=60 on /api/v1/sample/overview, got: ${sampleCacheRes.headers()['cache-control']}`
+    );
 
     // Click Explore sample store CTA
     await page.getByRole('button', { name: /Explore sample store/i }).click();
     await page.waitForURL('**/sample/overview');
     await page.getByRole('heading', { name: /Inventory & Replenishment Overview/i }).waitFor();
     await page.waitForSelector('text=KM-TEA-250');
+
+    // Test Quick Scenario Prompt chip on /sample/overview
+    await page.getByRole('button', { name: /Tight Cash ₹1\.2L/i }).click();
+    await page.waitForSelector('text=Applied "Tight Cash ₹1.2L"');
+    assert.equal(await page.locator('#sample-budget').inputValue(), '120000');
+    await page.waitForLoadState('networkidle');
+
+    await page.getByRole('button', { name: /Reset Baseline/i }).click();
+    await page.waitForSelector('text=Applied "Reset Baseline"');
+    assert.equal(await page.locator('#sample-budget').inputValue(), '250000');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+
+    // Dismiss active toasts before static full-page screenshot so underlying cards remain unobstructed
+    while ((await page.getByRole('button', { name: 'Dismiss notification' }).count()) > 0) {
+      await page.getByRole('button', { name: 'Dismiss notification' }).first().click();
+    }
+    await page.waitForTimeout(150);
+
     viewportChecks.push({
       route: '/sample/overview',
       ...(await checkLayoutAndOverflow(page, '/sample/overview', { width: 1440, height: 900 }, layoutViolations)),
@@ -294,6 +349,30 @@ async function main() {
     const overviewShot = path.join(SCREENSHOT_DIR, 'desktop_sample_overview.png');
     await page.screenshot({ path: overviewShot, fullPage: true });
     screenshots.push(overviewShot);
+
+    // Test Global Ctrl+K Quick Prompts Modal: open -> filter -> navigate to /sample/planner?budget=120000 -> reopen & Escape
+    await page.keyboard.press('Control+k');
+    const quickDialog = page.getByRole('dialog', { name: /Smart decision prompts/i });
+    await quickDialog.waitFor();
+    const promptSearch = quickDialog.getByPlaceholder(/Ask a replenishment question/i);
+    await promptSearch.fill('120000');
+    await quickDialog.getByText(/What happens if our weekly cash budget drops to ₹1,20,000/i).click();
+    await page.waitForURL('**/sample/planner?budget=120000');
+    await page.getByRole('heading', { name: /Budget-Constrained Purchase Planner/i }).waitFor();
+    await page.waitForSelector('text=Order Recommendations');
+    assert.equal(await page.locator('#sp-budget').inputValue(), '120000');
+    await page.waitForSelector('text=Budget ₹1,20,000');
+
+    // Reopen Ctrl+K and verify clean Escape dismissal
+    await page.keyboard.press('Control+k');
+    await quickDialog.waitFor();
+    await page.keyboard.press('Escape');
+    await quickDialog.waitFor({ state: 'detached' });
+
+    // Return to /sample/overview for Keyboard Tab navigation check
+    await page.goto(`${WEB_BASE}/sample/overview`, { waitUntil: 'networkidle' });
+    await page.getByRole('heading', { name: /Inventory & Replenishment Overview/i }).waitFor();
+    await page.waitForSelector('text=KM-TEA-250');
 
     // Keyboard Tab navigation check on Overview
     const tabFocusedTags = [];
@@ -370,36 +449,39 @@ async function main() {
     // Pin baseline first, then adjust budget from 250000 to 120000 and supplier delay to 4
     await page.getByRole('button', { name: /Pin current as baseline/i }).click();
 
-    const simPromise1 = page.waitForResponse(
-      (r) => r.url().includes('/api/v1/sample/planner/simulate') && r.status() === 200
-    );
     await page.locator('#sp-budget').fill('120000');
-    await simPromise1;
+    await page.waitForSelector('text=Budget ₹1,20,000');
 
     // Pick first supplier option in Delayed supplier select & set delay=4
     await page.getByRole('combobox', { name: /Delayed supplier/i }).click();
     const supOpts = page.locator('[role="option"]');
     const optCount = await supOpts.count();
     if (optCount > 1) {
-      const simPromiseSup = page.waitForResponse(
-        (r) => r.url().includes('/api/v1/sample/planner/simulate') && r.status() === 200
-      );
       await supOpts.nth(1).click();
-      await simPromiseSup;
     } else {
       await page.keyboard.press('Escape');
     }
 
-    const simPromise2 = page.waitForResponse(
-      (r) => r.url().includes('/api/v1/sample/planner/simulate') && r.status() === 200
-    );
     await page.locator('#sp-delay').fill('4');
-    await simPromise2;
-    await page.waitForTimeout(250);
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(300);
 
     const fundedAfterText = await fundedCard.innerText();
     assert.notEqual(fundedBeforeText, fundedAfterText, `Planner spend must react to budget/delay changes: before=${fundedBeforeText} after=${fundedAfterText}`);
     await page.waitForSelector('text=Comparison vs Pinned Baseline');
+
+    // Quick decision prompt chip click on /sample/planner -> shows toast & updates controls cleanly
+    await page.getByRole('button', { name: /Festive \+25% Spike/i }).click();
+    await page.waitForSelector('text=Applied "Festive +25% Spike"');
+    assert.equal(await page.locator('#sp-promo').inputValue(), '25');
+    await page.waitForLoadState('networkidle');
+
+    await page.getByRole('button', { name: /Reset Baseline/i }).click();
+    await page.waitForSelector('text=Applied "Reset Baseline"');
+    assert.equal(await page.locator('#sp-budget').inputValue(), '250000');
+    assert.equal(await page.locator('#sp-promo').inputValue(), '0');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(250);
 
     // Export CSV download
     const downloadPromise = page.waitForEvent('download');
@@ -410,6 +492,12 @@ async function main() {
     assert(dlPath, 'Download path missing');
     const csvContent = fs.readFileSync(dlPath, 'utf-8');
     assert(csvContent.includes('sku,product_name'), 'Downloaded planner CSV missing header');
+
+    await page.waitForTimeout(500);
+    while ((await page.getByRole('button', { name: 'Dismiss notification' }).count()) > 0) {
+      await page.getByRole('button', { name: 'Dismiss notification' }).first().click();
+    }
+    await page.waitForTimeout(150);
 
     viewportChecks.push({
       route: '/sample/planner',
@@ -476,6 +564,16 @@ async function main() {
           screenshots.push(p);
         }
         if (vp.width === 360 && route === '/sample/planner') {
+          await page.getByRole('button', { name: /Tight Cash ₹1\.2L/i }).click();
+          await page.waitForSelector('text=Applied "Tight Cash ₹1.2L"');
+          await page.waitForSelector('text=Budget ₹1,20,000');
+          await page.waitForLoadState('networkidle');
+          await page.waitForTimeout(550);
+          while ((await page.getByRole('button', { name: 'Dismiss notification' }).count()) > 0) {
+            await page.getByRole('button', { name: 'Dismiss notification' }).first().click();
+          }
+          await page.waitForTimeout(150);
+          await checkLayoutAndOverflow(page, '/sample/planner?chip=tight', vp, layoutViolations);
           const p = path.join(SCREENSHOT_DIR, 'mobile_planner_360x780.png');
           await page.screenshot({ path: p, fullPage: true });
           screenshots.push(p);

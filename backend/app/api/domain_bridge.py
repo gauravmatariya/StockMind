@@ -61,45 +61,22 @@ def _workspace_today(org: Organisation) -> date:
     return utcnow().date()
 
 
-def compute_data_readiness(db: Session, org: Organisation) -> dict[str, Any]:
-    """Assess whether workspace has minimum data required to approve a purchase plan."""
-    sales_count = int(
-        db.scalar(
-            select(func.count(OrderLine.id)).where(
-                OrderLine.org_id == org.id, OrderLine.is_reversed.is_(False)
-            )
-        )
-        or 0
-    )
-    snap_count = int(
-        db.scalar(
-            select(func.count(StockSnapshot.id)).where(
-                StockSnapshot.org_id == org.id, StockSnapshot.is_reversed.is_(False)
-            )
-        )
-        or 0
-    )
-    active_products = list(
-        db.scalars(
-            select(Product).where(Product.org_id == org.id, Product.status == "active")
-        ).all()
-    )
-    supplier_links = list(
-        db.scalars(select(SupplierProduct).where(SupplierProduct.org_id == org.id)).all()
-    )
-    costed_prod_ids = {sp.product_id for sp in supplier_links if sp.unit_cost_minor is not None}
-    missing_cost_skus = [p.sku for p in active_products if p.id not in costed_prod_ids]
-
-    has_sales = sales_count > 0
-    has_stock = snap_count > 0
-    has_costs = len(active_products) > 0 and len(costed_prod_ids) > 0 and len(missing_cost_skus) == 0
+def _format_data_readiness(
+    *,
+    has_sales: bool,
+    has_stock: bool,
+    has_any_costed: bool,
+    active_count: int,
+    missing_cost_skus: list[str],
+) -> dict[str, Any]:
+    has_costs = active_count > 0 and has_any_costed and len(missing_cost_skus) == 0
 
     blocking_reasons: list[str] = []
     if not has_sales:
         blocking_reasons.append("Missing sales history")
     if not has_stock:
         blocking_reasons.append("Missing current stock snapshot")
-    if not costed_prod_ids:
+    if not has_any_costed:
         blocking_reasons.append("Missing supplier purchase costs (unit_cost_minor)")
     elif missing_cost_skus:
         blocking_reasons.append(
@@ -117,6 +94,80 @@ def compute_data_readiness(db: Session, org: Organisation) -> dict[str, Any]:
     }
 
 
+def compute_data_readiness(db: Session, org: Organisation) -> dict[str, Any]:
+    """Assess whether workspace has minimum data required to approve a purchase plan."""
+    has_sales_expr = (
+        select(OrderLine.id)
+        .where(OrderLine.org_id == org.id, OrderLine.is_reversed.is_(False))
+        .exists()
+    )
+    has_stock_expr = (
+        select(StockSnapshot.id)
+        .where(StockSnapshot.org_id == org.id, StockSnapshot.is_reversed.is_(False))
+        .exists()
+    )
+    has_costed_expr = (
+        select(SupplierProduct.id)
+        .where(
+            SupplierProduct.org_id == org.id,
+            SupplierProduct.unit_cost_minor.is_not(None),
+        )
+        .exists()
+    )
+    has_sales, has_stock, has_any_costed = db.execute(
+        select(has_sales_expr, has_stock_expr, has_costed_expr)
+    ).one()
+
+    prod_has_cost_expr = (
+        select(SupplierProduct.id)
+        .where(
+            SupplierProduct.org_id == org.id,
+            SupplierProduct.product_id == Product.id,
+            SupplierProduct.unit_cost_minor.is_not(None),
+        )
+        .exists()
+    )
+    active_prod_rows = db.execute(
+        select(Product.id, Product.sku, prod_has_cost_expr).where(
+            Product.org_id == org.id, Product.status == "active"
+        )
+    ).all()
+    missing_cost_skus = [sku for _pid, sku, has_c in active_prod_rows if not has_c]
+
+    return _format_data_readiness(
+        has_sales=bool(has_sales),
+        has_stock=bool(has_stock),
+        has_any_costed=bool(has_any_costed),
+        active_count=len(active_prod_rows),
+        missing_cost_skus=missing_cost_skus,
+    )
+
+
+def _assemble_sku_location_pairs(
+    products: dict[uuid.UUID, Product],
+    locations: dict[uuid.UUID, Location],
+    snap_pairs: Any,
+    order_pairs: Any,
+) -> list[tuple[Product, Location]]:
+    pairs_set: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    for pid, lid in snap_pairs:
+        if pid in products and lid in locations:
+            pairs_set.add((pid, lid))
+
+    for pid, lid in order_pairs:
+        if pid in products and lid in locations:
+            pairs_set.add((pid, lid))
+
+    if not pairs_set and products and locations:
+        first_loc_id = next(iter(locations))
+        for pid in products:
+            pairs_set.add((pid, first_loc_id))
+
+    pairs = [(products[pid], locations[lid]) for pid, lid in pairs_set]
+    pairs.sort(key=lambda pair: (pair[0].sku, pair[1].code))
+    return pairs
+
+
 def _load_sku_location_pairs(
     db: Session,
     org: Organisation,
@@ -132,31 +183,17 @@ def _load_sku_location_pairs(
         locs_q = locs_q.where(Location.code.in_(location_codes))
     locations = {loc.id: loc for loc in db.scalars(locs_q).all()}
 
-    pairs_set: set[tuple[uuid.UUID, uuid.UUID]] = set()
-    for pid, lid in db.execute(
-        select(StockSnapshot.product_id, StockSnapshot.location_id).where(
-            StockSnapshot.org_id == org.id, StockSnapshot.is_reversed.is_(False)
-        )
-    ).all():
-        if pid in products and lid in locations:
-            pairs_set.add((pid, lid))
-
-    for pid, lid in db.execute(
-        select(OrderLine.product_id, OrderLine.location_id).where(
-            OrderLine.org_id == org.id, OrderLine.is_reversed.is_(False)
-        )
-    ).all():
-        if pid in products and lid in locations:
-            pairs_set.add((pid, lid))
-
-    if not pairs_set and products and locations:
-        first_loc_id = next(iter(locations))
-        for pid in products:
-            pairs_set.add((pid, first_loc_id))
-
-    pairs = [(products[pid], locations[lid]) for pid, lid in pairs_set]
-    pairs.sort(key=lambda pair: (pair[0].sku, pair[1].code))
-    return pairs
+    snap_pairs = db.execute(
+        select(StockSnapshot.product_id, StockSnapshot.location_id)
+        .where(StockSnapshot.org_id == org.id, StockSnapshot.is_reversed.is_(False))
+        .distinct()
+    ).all()
+    order_pairs = db.execute(
+        select(OrderLine.product_id, OrderLine.location_id)
+        .where(OrderLine.org_id == org.id, OrderLine.is_reversed.is_(False))
+        .distinct()
+    ).all()
+    return _assemble_sku_location_pairs(products, locations, snap_pairs, order_pairs)
 
 
 def _build_forecast_input_for_pair(
@@ -243,21 +280,13 @@ def _build_forecast_input_for_pair(
 
 def compute_forecast_data_version(db: Session, org_id: uuid.UUID) -> str:
     """Compute a stable SHA-256 fingerprint of operational sales/product state."""
-    count_lines = db.scalar(
-        select(func.count(OrderLine.id)).where(
-            OrderLine.org_id == org_id, OrderLine.is_reversed.is_(False)
-        )
-    )
-    max_date = db.scalar(
-        select(func.max(OrderLine.sale_date)).where(
-            OrderLine.org_id == org_id, OrderLine.is_reversed.is_(False)
-        )
-    )
-    sum_qty = db.scalar(
-        select(func.coalesce(func.sum(OrderLine.quantity), 0)).where(
-            OrderLine.org_id == org_id, OrderLine.is_reversed.is_(False)
-        )
-    )
+    count_lines, max_date, sum_qty = db.execute(
+        select(
+            func.count(OrderLine.id),
+            func.max(OrderLine.sale_date),
+            func.coalesce(func.sum(OrderLine.quantity), 0),
+        ).where(OrderLine.org_id == org_id, OrderLine.is_reversed.is_(False))
+    ).one()
     digest = hashlib.sha256(f"{org_id}:{count_lines}:{max_date}:{sum_qty}".encode()).hexdigest()
     return f"sha256:{digest[:16]}"
 
@@ -499,7 +528,7 @@ def _open_inbound_lines(
     return out
 
 
-def _build_replenishment_inputs(
+def _build_replenishment_core(
     db: Session,
     org: Organisation,
     *,
@@ -515,8 +544,35 @@ def _build_replenishment_inputs(
     list[SupplierPolicyInput],
     dict[tuple[str, str], dict[str, Any]],
     date,
+    dict[str, Any],
 ]:
-    pairs = _load_sku_location_pairs(db, org, location_codes=location_codes)
+    products_by_id = {
+        p.id: p
+        for p in db.scalars(select(Product).where(Product.org_id == org.id)).all()
+    }
+    locs_q = select(Location).where(Location.org_id == org.id, Location.is_active.is_(True))
+    if location_codes:
+        locs_q = locs_q.where(Location.code.in_(location_codes))
+    locations_by_id = {loc.id: loc for loc in db.scalars(locs_q).all()}
+
+    latest_snaps: dict[tuple[uuid.UUID, uuid.UUID], StockSnapshot] = {}
+    for s in db.scalars(
+        select(StockSnapshot)
+        .where(StockSnapshot.org_id == org.id, StockSnapshot.is_reversed.is_(False))
+        .order_by(StockSnapshot.as_of_at.desc())
+    ).all():
+        latest_snaps.setdefault((s.product_id, s.location_id), s)
+
+    order_pairs = db.execute(
+        select(OrderLine.product_id, OrderLine.location_id)
+        .where(OrderLine.org_id == org.id, OrderLine.is_reversed.is_(False))
+        .distinct()
+    ).all()
+
+    pairs = _assemble_sku_location_pairs(
+        products_by_id, locations_by_id, latest_snaps.keys(), order_pairs
+    )
+
     suppliers = list(
         db.scalars(select(Supplier).where(Supplier.org_id == org.id, Supplier.is_active.is_(True))).all()
     )
@@ -558,22 +614,26 @@ def _build_replenishment_inputs(
         .order_by(ForecastRun.created_at.desc())
     )
 
-    # Batch-preload snapshots, supplier links, policies, forecasts, backorders & open POs
-    latest_snaps: dict[tuple[uuid.UUID, uuid.UUID], StockSnapshot] = {}
-    for s in db.scalars(
-        select(StockSnapshot)
-        .where(StockSnapshot.org_id == org.id, StockSnapshot.is_reversed.is_(False))
-        .order_by(StockSnapshot.as_of_at.desc())
-    ).all():
-        latest_snaps.setdefault((s.product_id, s.location_id), s)
-
     primary_sp_by_prod: dict[uuid.UUID, SupplierProduct] = {}
+    costed_prod_ids: set[uuid.UUID] = set()
     for link in db.scalars(
         select(SupplierProduct)
         .where(SupplierProduct.org_id == org.id)
         .order_by(SupplierProduct.is_primary.desc())
     ).all():
         primary_sp_by_prod.setdefault(link.product_id, link)
+        if link.unit_cost_minor is not None:
+            costed_prod_ids.add(link.product_id)
+
+    active_products = [p for p in products_by_id.values() if p.status == "active"]
+    missing_cost_skus = [p.sku for p in active_products if p.id not in costed_prod_ids]
+    readiness = _format_data_readiness(
+        has_sales=len(order_pairs) > 0,
+        has_stock=len(latest_snaps) > 0,
+        has_any_costed=len(costed_prod_ids) > 0,
+        active_count=len(active_products),
+        missing_cost_skus=missing_cost_skus,
+    )
 
     policy_by_pair: dict[tuple[uuid.UUID, uuid.UUID], StockPolicy] = {
         (p.product_id, p.location_id): p
@@ -831,6 +891,37 @@ def _build_replenishment_inputs(
             "daily_p50": daily_vec[0] if daily_vec else _ZERO,
         }
 
+    return items, sup_policies, meta_map, today, readiness
+
+
+def _build_replenishment_inputs(
+    db: Session,
+    org: Organisation,
+    *,
+    location_codes: list[str] | None = None,
+    service_target: float | None = None,
+    promo_uplift_pct: float = 0.0,
+    supplier_delay_days: int = 0,
+    delayed_supplier_code: str | None = None,
+    lead_time_multiplier: float = 1.0,
+    as_of_date_override: date | None = None,
+) -> tuple[
+    list[ReplenishmentSkuInput],
+    list[SupplierPolicyInput],
+    dict[tuple[str, str], dict[str, Any]],
+    date,
+]:
+    items, sup_policies, meta_map, today, _readiness = _build_replenishment_core(
+        db,
+        org,
+        location_codes=location_codes,
+        service_target=service_target,
+        promo_uplift_pct=promo_uplift_pct,
+        supplier_delay_days=supplier_delay_days,
+        delayed_supplier_code=delayed_supplier_code,
+        lead_time_multiplier=lead_time_multiplier,
+        as_of_date_override=as_of_date_override,
+    )
     return items, sup_policies, meta_map, today
 
 
@@ -844,9 +935,8 @@ def build_tenant_overview(
     status: str | None = None,
 ) -> dict[str, Any]:
     """Build `/api/v1/overview` using real DB state + domain replenishment engine."""
-    readiness = compute_data_readiness(db, org)
     loc_filter = [location_code] if location_code else None
-    items, sup_policies, meta_map, today = _build_replenishment_inputs(
+    items, sup_policies, meta_map, today, readiness = _build_replenishment_core(
         db, org, location_codes=loc_filter
     )
     plan_res = optimize_purchase_plan(

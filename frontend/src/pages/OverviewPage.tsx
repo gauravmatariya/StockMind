@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
@@ -10,31 +10,67 @@ import {
   PackageX,
   RefreshCw,
   ShoppingCart,
+  Sparkles,
   Upload,
   XCircle,
 } from 'lucide-react';
 import { apiFetch, buildQueryString } from '../lib/api';
-import { formatDate, formatDateTime, formatMoneyMinor, formatNumber, formatQty } from '../lib/format';
+import {
+  cn,
+  formatDate,
+  formatDateTime,
+  formatMoneyMinor,
+  formatNumber,
+  formatQty,
+} from '../lib/format';
+import { QUICK_SCENARIO_PRESETS } from '../lib/prompts';
 import type { OverviewResponse } from '../types/api';
 import { Badge, StatusFlagBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardHeader, KpiCard } from '../components/ui/Card';
 import { EmptyState, ErrorBanner } from '../components/ui/DataState';
+import { AnimatedNumber, StaggerItem } from '../components/ui/Motion';
 import { Input, Label, Select } from '../components/ui/Select';
 import { PageSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 export function OverviewPage({ isSampleMode = false }: { isSampleMode?: boolean }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { toast } = useToast();
 
-  const [locationCode, setLocationCode] = useState('');
-  const [supplierCode, setSupplierCode] = useState('');
-  const [category, setCategory] = useState('');
-  const [status, setStatus] = useState('');
+  const [locationCode, setLocationCode] = useState(() => searchParams.get('location_code') ?? '');
+  const [supplierCode, setSupplierCode] = useState(() => searchParams.get('supplier_code') ?? '');
+  const [category, setCategory] = useState(() => searchParams.get('category') ?? '');
+  const [status, setStatus] = useState(() => searchParams.get('status') ?? '');
 
   // Sample mode interactive overrides
-  const [sampleBudgetRupees, setSampleBudgetRupees] = useState('250000');
-  const [sampleDelayDays, setSampleDelayDays] = useState('0');
-  const [sampleDelayedSupplier, setSampleDelayedSupplier] = useState('');
+  const [sampleBudgetRupees, setSampleBudgetRupees] = useState(
+    () => searchParams.get('budget') ?? '250000'
+  );
+  const [sampleDelayDays, setSampleDelayDays] = useState(
+    () => searchParams.get('delay') ?? '0'
+  );
+  const [sampleDelayedSupplier, setSampleDelayedSupplier] = useState(
+    () => searchParams.get('supplier') ?? ''
+  );
+
+  useEffect(() => {
+    const st = searchParams.get('status');
+    const loc = searchParams.get('location_code');
+    const sup = searchParams.get('supplier_code');
+    const cat = searchParams.get('category');
+    const b = searchParams.get('budget');
+    const d = searchParams.get('delay');
+    const ds = searchParams.get('supplier');
+    if (st !== null) setStatus(st);
+    if (loc !== null) setLocationCode(loc);
+    if (sup !== null) setSupplierCode(sup);
+    if (cat !== null) setCategory(cat);
+    if (b !== null) setSampleBudgetRupees(b);
+    if (d !== null) setSampleDelayDays(d);
+    if (ds !== null) setSampleDelayedSupplier(ds);
+  }, [searchParams]);
 
   const prefix = isSampleMode ? '/sample' : '';
   const endpointBase = isSampleMode ? '/api/v1/sample/overview' : '/api/v1/overview';
@@ -77,6 +113,7 @@ export function OverviewPage({ isSampleMode = false }: { isSampleMode?: boolean 
       apiFetch<OverviewResponse>(`${endpointBase}${buildQueryString(queryParams)}`, {
         skipAuth: isSampleMode,
       }),
+    placeholderData: keepPreviousData,
   });
 
   const data = overviewQuery.data;
@@ -229,41 +266,93 @@ export function OverviewPage({ isSampleMode = false }: { isSampleMode?: boolean 
         </div>
 
         {isSampleMode && (
-          <div className="mt-4 pt-4 border-t border-[#EDF3F1] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <div>
-              <Label htmlFor="sample-budget">Sample cash budget ({data.currency})</Label>
-              <Input
-                id="sample-budget"
-                type="number"
-                min={0}
-                step={5000}
-                value={sampleBudgetRupees}
-                onChange={(e) => setSampleBudgetRupees(e.target.value)}
-              />
+          <div className="mt-4 pt-4 border-t border-[#EDF3F1] space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <Label htmlFor="sample-budget">Sample cash budget ({data.currency})</Label>
+                <Input
+                  id="sample-budget"
+                  type="number"
+                  min={0}
+                  step={5000}
+                  value={sampleBudgetRupees}
+                  onChange={(e) => setSampleBudgetRupees(e.target.value)}
+                />
+              </div>
+              <div>
+                <Label>Simulate delayed supplier</Label>
+                <Select
+                  ariaLabel="Simulate delayed supplier"
+                  value={sampleDelayedSupplier}
+                  onValueChange={setSampleDelayedSupplier}
+                  options={[
+                    { value: '', label: 'No supplier delay' },
+                    ...supplierOptions.filter((o) => o.value !== ''),
+                  ]}
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <Label htmlFor="sample-delay-days">Supplier delay (days)</Label>
+                <Input
+                  id="sample-delay-days"
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={sampleDelayDays}
+                  onChange={(e) => setSampleDelayDays(e.target.value)}
+                />
+              </div>
             </div>
-            <div>
-              <Label>Simulate delayed supplier</Label>
-              <Select
-                ariaLabel="Simulate delayed supplier"
-                value={sampleDelayedSupplier}
-                onValueChange={setSampleDelayedSupplier}
-                options={[
-                  { value: '', label: 'No supplier delay' },
-                  ...supplierOptions.filter((o) => o.value !== ''),
-                ]}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <Label htmlFor="sample-delay-days">Supplier delay (days)</Label>
-              <Input
-                id="sample-delay-days"
-                type="number"
-                min={0}
-                max={30}
-                value={sampleDelayDays}
-                onChange={(e) => setSampleDelayDays(e.target.value)}
-              />
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#415B63]">
+                <Sparkles className="h-3 w-3 text-[#006C60]" />
+                Quick scenario prompts:
+              </span>
+              {QUICK_SCENARIO_PRESETS.map((preset) => {
+                const isActive =
+                  preset.id !== 'festive-spike' &&
+                  sampleBudgetRupees === preset.budgetMajor &&
+                  sampleDelayDays === preset.delayDays &&
+                  sampleDelayedSupplier === preset.delayedSupplier;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    title={preset.shortHint}
+                    onClick={() => {
+                      if (preset.id === 'festive-spike') {
+                        toast({
+                          title: 'Opening Festive +25% Spike in Planner',
+                          description: preset.shortHint,
+                          tone: 'blue',
+                        });
+                        navigate(
+                          `/sample/planner?budget=${preset.budgetMajor}&promo=${preset.promoUplift}&service=${preset.serviceTarget}`
+                        );
+                        return;
+                      }
+                      setSampleBudgetRupees(preset.budgetMajor);
+                      setSampleDelayDays(preset.delayDays);
+                      setSampleDelayedSupplier(preset.delayedSupplier);
+                      toast({
+                        title: `Applied "${preset.label}"`,
+                        description: preset.shortHint,
+                        tone: 'teal',
+                      });
+                    }}
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                      isActive
+                        ? 'bg-[#102A33] text-white border-[#102A33]'
+                        : 'bg-[#FAFDFC] text-[#25434D] border-[#D5E0DD] hover:bg-[#E6F4F2] hover:border-[#B2DDD6]'
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -287,51 +376,81 @@ export function OverviewPage({ isSampleMode = false }: { isSampleMode?: boolean 
         <>
           {/* 4 Core KPIs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <KpiCard
-              label="Stock value at known cost"
-              tone="teal"
-              icon={<IndianRupee className="h-4 w-4" />}
-              value={formatMoneyMinor(data.kpis.stock_value_minor, data.currency, {
-                nullLabel: 'No costed stock',
-              })}
-              subtext={`${formatNumber(data.kpis.skus_with_known_cost, 0, data.currency)} costed · ${formatNumber(
-                data.kpis.skus_missing_cost,
-                0,
-                data.currency
-              )} missing cost`}
-            />
+            <StaggerItem index={0}>
+              <KpiCard
+                label="Stock value at known cost"
+                tone="teal"
+                icon={<IndianRupee className="h-4 w-4" />}
+                value={
+                  data.kpis.stock_value_minor !== null ? (
+                    <AnimatedNumber
+                      value={data.kpis.stock_value_minor}
+                      formatter={(v) => formatMoneyMinor(Math.round(v), data.currency)}
+                    />
+                  ) : (
+                    'No costed stock'
+                  )
+                }
+                subtext={`${formatNumber(data.kpis.skus_with_known_cost, 0, data.currency)} costed · ${formatNumber(
+                  data.kpis.skus_missing_cost,
+                  0,
+                  data.currency
+                )} missing cost`}
+              />
+            </StaggerItem>
 
-            <KpiCard
-              label="SKUs at risk before delivery"
-              tone={data.kpis.skus_at_risk_before_delivery > 0 ? 'red' : 'teal'}
-              icon={<PackageX className="h-4 w-4" />}
-              value={formatNumber(data.kpis.skus_at_risk_before_delivery, 0, data.currency)}
-              subtext="Projected stockout inside supplier lead time"
-            />
+            <StaggerItem index={1}>
+              <KpiCard
+                label="SKUs at risk before delivery"
+                tone={data.kpis.skus_at_risk_before_delivery > 0 ? 'red' : 'teal'}
+                icon={<PackageX className="h-4 w-4" />}
+                value={
+                  <AnimatedNumber
+                    value={data.kpis.skus_at_risk_before_delivery}
+                    formatter={(v) => formatNumber(Math.round(v), 0, data.currency)}
+                  />
+                }
+                subtext="Projected stockout inside supplier lead time"
+              />
+            </StaggerItem>
 
-            <KpiCard
-              label="Recommended purchase spend"
-              tone="blue"
-              icon={<ShoppingCart className="h-4 w-4" />}
-              value={formatMoneyMinor(data.kpis.recommended_purchase_spend_minor, data.currency)}
-              subtext={`Across ${formatNumber(
-                data.kpis.recommended_sku_count,
-                0,
-                data.currency
-              )} SKUs needing order`}
-            />
+            <StaggerItem index={2}>
+              <KpiCard
+                label="Recommended purchase spend"
+                tone="blue"
+                icon={<ShoppingCart className="h-4 w-4" />}
+                value={
+                  <AnimatedNumber
+                    value={data.kpis.recommended_purchase_spend_minor}
+                    formatter={(v) => formatMoneyMinor(Math.round(v), data.currency)}
+                  />
+                }
+                subtext={`Across ${formatNumber(
+                  data.kpis.recommended_sku_count,
+                  0,
+                  data.currency
+                )} SKUs needing order`}
+              />
+            </StaggerItem>
 
-            <KpiCard
-              label="Unresolved data issues"
-              tone={data.kpis.unresolved_data_issues > 0 ? 'amber' : 'teal'}
-              icon={<AlertTriangle className="h-4 w-4" />}
-              value={formatNumber(data.kpis.unresolved_data_issues, 0, data.currency)}
-              subtext={`${formatNumber(
-                data.kpis.stale_snapshot_count,
-                0,
-                data.currency
-              )} stale stock snapshots`}
-            />
+            <StaggerItem index={3}>
+              <KpiCard
+                label="Unresolved data issues"
+                tone={data.kpis.unresolved_data_issues > 0 ? 'amber' : 'teal'}
+                icon={<AlertTriangle className="h-4 w-4" />}
+                value={
+                  <AnimatedNumber
+                    value={data.kpis.unresolved_data_issues}
+                    formatter={(v) => formatNumber(Math.round(v), 0, data.currency)}
+                  />
+                }
+                subtext={`${formatNumber(
+                  data.kpis.stale_snapshot_count,
+                  0,
+                  data.currency
+                )} stale stock snapshots`}
+              />
+            </StaggerItem>
           </div>
 
           {/* Data Readiness Checklist + Risk by Supplier */}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useSearchParams } from 'react-router-dom';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -12,11 +12,13 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiDownload, apiFetch, ApiClientError } from '../lib/api';
 import {
+  cn,
   formatDate,
   formatDateTime,
   formatMoneyMinor,
@@ -24,6 +26,7 @@ import {
   formatQty,
   parseMajorToMinor,
 } from '../lib/format';
+import { QUICK_SCENARIO_PRESETS } from '../lib/prompts';
 import type {
   ExportCreateResponse,
   PlanLine,
@@ -37,9 +40,11 @@ import { Button } from '../components/ui/Button';
 import { Card, CardHeader, KpiCard } from '../components/ui/Card';
 import { EmptyState, ErrorBanner } from '../components/ui/DataState';
 import { Dialog, DialogContent, DialogTrigger } from '../components/ui/Dialog';
+import { AnimatedNumber, StaggerItem } from '../components/ui/Motion';
 import { Input, Label, Select } from '../components/ui/Select';
 import { PageSkeleton } from '../components/ui/Skeleton';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/Tabs';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/Tabs';
+import { useToast } from '../components/ui/Toast';
 
 function unwrapPlan(payload: PurchasePlan | { plan: PurchasePlan }): PurchasePlan {
   return 'plan' in payload ? payload.plan : payload;
@@ -48,6 +53,8 @@ function unwrapPlan(payload: PurchasePlan | { plan: PurchasePlan }): PurchasePla
 export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }) {
   const { role, canExport, activeWorkspace, me } = useAuth();
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const { toast } = useToast();
 
   const prefix = isSampleMode ? '/sample' : '';
   const canEditLines = !isSampleMode && (role === 'owner' || role === 'planner');
@@ -62,17 +69,35 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
   // New Plan Modal (Live)
   const [createOpen, setCreateOpen] = useState(false);
   const [newPlanName, setNewPlanName] = useState('Weekly Replenishment Plan');
-  const [newBudgetMajor, setNewBudgetMajor] = useState('250000');
-  const [newWarehouse, setNewWarehouse] = useState('');
-  const [newServiceTarget, setNewServiceTarget] = useState('0.95');
+  const [newBudgetMajor, setNewBudgetMajor] = useState(
+    () => searchParams.get('budget') ?? '250000'
+  );
+  const [newWarehouse, setNewWarehouse] = useState(
+    () => searchParams.get('warehouse') ?? ''
+  );
+  const [newServiceTarget, setNewServiceTarget] = useState(
+    () => searchParams.get('service') ?? '0.95'
+  );
 
-  // Sample Mode simulation parameters
-  const [sampleBudgetMajor, setSampleBudgetMajor] = useState('250000');
-  const [sampleWarehouse, setSampleWarehouse] = useState('');
-  const [sampleServiceTarget, setSampleServiceTarget] = useState('0.95');
-  const [samplePromoUplift, setSamplePromoUplift] = useState('0');
-  const [sampleDelayDays, setSampleDelayDays] = useState('0');
-  const [sampleDelayedSupplier, setSampleDelayedSupplier] = useState('');
+  // Sample Mode simulation parameters (hydrated from URL prompts when deep-linked)
+  const [sampleBudgetMajor, setSampleBudgetMajor] = useState(
+    () => searchParams.get('budget') ?? '250000'
+  );
+  const [sampleWarehouse, setSampleWarehouse] = useState(
+    () => searchParams.get('warehouse') ?? ''
+  );
+  const [sampleServiceTarget, setSampleServiceTarget] = useState(
+    () => searchParams.get('service') ?? '0.95'
+  );
+  const [samplePromoUplift, setSamplePromoUplift] = useState(
+    () => searchParams.get('promo') ?? '0'
+  );
+  const [sampleDelayDays, setSampleDelayDays] = useState(
+    () => searchParams.get('delay') ?? '0'
+  );
+  const [sampleDelayedSupplier, setSampleDelayedSupplier] = useState(
+    () => searchParams.get('supplier') ?? ''
+  );
   const [pinnedSampleBaseline, setPinnedSampleBaseline] = useState<PurchasePlan | null>(null);
 
   // Line override modal/inline state
@@ -88,12 +113,52 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
   // Scenario editor state
   const [scenarioOpen, setScenarioOpen] = useState(false);
   const [scenName, setScenName] = useState('Constrained stress test');
-  const [scenBudgetMajor, setScenBudgetMajor] = useState('180000');
-  const [scenServiceTarget, setScenServiceTarget] = useState('0.98');
-  const [scenPromoPct, setScenPromoPct] = useState('15');
-  const [scenDelayDays, setScenDelayDays] = useState('4');
-  const [scenDelayedSupplier, setScenDelayedSupplier] = useState('');
+  const [scenBudgetMajor, setScenBudgetMajor] = useState(
+    () => searchParams.get('budget') ?? '180000'
+  );
+  const [scenServiceTarget, setScenServiceTarget] = useState(
+    () => searchParams.get('service') ?? '0.98'
+  );
+  const [scenPromoPct, setScenPromoPct] = useState(
+    () => searchParams.get('promo') ?? '15'
+  );
+  const [scenDelayDays, setScenDelayDays] = useState(
+    () => searchParams.get('delay') ?? '4'
+  );
+  const [scenDelayedSupplier, setScenDelayedSupplier] = useState(
+    () => searchParams.get('supplier') ?? ''
+  );
   const [scenarioResult, setScenarioResult] = useState<ScenarioCompareResponse | null>(null);
+
+  useEffect(() => {
+    const b = searchParams.get('budget');
+    const w = searchParams.get('warehouse');
+    const srv = searchParams.get('service');
+    const prm = searchParams.get('promo');
+    const dly = searchParams.get('delay');
+    const sup = searchParams.get('supplier');
+    if (isSampleMode) {
+      if (b !== null) setSampleBudgetMajor(b);
+      if (w !== null) setSampleWarehouse(w);
+      if (srv !== null) setSampleServiceTarget(srv);
+      if (prm !== null) setSamplePromoUplift(prm);
+      if (dly !== null) setSampleDelayDays(dly);
+      if (sup !== null) setSampleDelayedSupplier(sup);
+    } else {
+      if (b !== null) {
+        setNewBudgetMajor(b);
+        setScenBudgetMajor(b);
+      }
+      if (w !== null) setNewWarehouse(w);
+      if (srv !== null) {
+        setNewServiceTarget(srv);
+        setScenServiceTarget(srv);
+      }
+      if (prm !== null) setScenPromoPct(prm);
+      if (dly !== null) setScenDelayDays(dly);
+      if (sup !== null) setScenDelayedSupplier(sup);
+    }
+  }, [searchParams, isSampleMode]);
 
   // Approval / Reject modal
   const [reviewAction, setReviewAction] = useState<'submit' | 'approve' | 'reject' | 'reopen' | null>(
@@ -137,6 +202,7 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
     queryKey: ['plan-detail', selectedPlanId],
     queryFn: () => apiFetch<PurchasePlan>(`/api/v1/plans/${selectedPlanId}`),
     enabled: !isSampleMode && Boolean(selectedPlanId),
+    placeholderData: keepPreviousData,
   });
 
   // Sample mode live simulator query
@@ -174,6 +240,7 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
       return unwrapPlan(res);
     },
     enabled: isSampleMode,
+    placeholderData: keepPreviousData,
   });
 
   const createPlanMutation = useMutation({
@@ -195,6 +262,11 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
       setActionError(null);
       setCreateOpen(false);
       setSelectedPlanId(res.plan.id);
+      toast({
+        title: 'Purchase plan optimized',
+        description: `${res.plan.name} (v${res.plan.version}) ready for review.`,
+        tone: 'teal',
+      });
       void queryClient.invalidateQueries({ queryKey: ['plans-list'] });
       void queryClient.invalidateQueries({ queryKey: ['plan-detail', res.plan.id] });
     },
@@ -225,6 +297,11 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
       setConflictError(null);
       setActionError(null);
       setEditingLine(null);
+      toast({
+        title: 'Line override saved',
+        description: 'Plan version incremented and audit log updated.',
+        tone: 'teal',
+      });
       void queryClient.invalidateQueries({ queryKey: ['plan-detail', selectedPlanId] });
       void queryClient.invalidateQueries({ queryKey: ['plans-list'] });
     },
@@ -255,6 +332,11 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
       setActionError(null);
       setScenarioResult(res);
       setScenarioOpen(false);
+      toast({
+        title: 'Scenario comparison computed',
+        description: `${res.scenario_plan.name} compared against active plan.`,
+        tone: 'blue',
+      });
     },
     onError: (err) => setActionError(err),
   });
@@ -277,11 +359,16 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
       );
       return unwrapPlan(res);
     },
-    onSuccess: () => {
+    onSuccess: (updatedPlan, vars) => {
       setConflictError(null);
       setActionError(null);
       setReviewAction(null);
       setReviewComment('');
+      toast({
+        title: `Plan ${vars.action} confirmed`,
+        description: `Status is now ${updatedPlan.status} (v${updatedPlan.version}).`,
+        tone: vars.action === 'reject' ? 'amber' : 'teal',
+      });
       void queryClient.invalidateQueries({ queryKey: ['plan-detail', selectedPlanId] });
       void queryClient.invalidateQueries({ queryKey: ['plans-list'] });
     },
@@ -357,6 +444,13 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
           `stockmind-plan-v${plan.version}.${format}`
         );
       }
+      toast({
+        title: `${format.toUpperCase()} export downloaded`,
+        description: isSampleMode
+          ? 'Generated from live Sample Store optimizer.'
+          : `Plan v${plan.version} exported cleanly.`,
+        tone: 'teal',
+      });
     } catch (err) {
       setActionError(err);
     } finally {
@@ -736,6 +830,54 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
               />
             </div>
           </div>
+
+          {/* Quick Scenario Prompts Chip Strip */}
+          <div className="mt-4 pt-3 border-t border-[#EDF3F1] flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#415B63]">
+              <Sparkles className="h-3 w-3 text-[#006C60]" />
+              Quick decision prompts:
+            </span>
+            {QUICK_SCENARIO_PRESETS.map((preset) => {
+              const isActive =
+                sampleBudgetMajor === preset.budgetMajor &&
+                sampleDelayDays === preset.delayDays &&
+                sampleDelayedSupplier === preset.delayedSupplier &&
+                samplePromoUplift === preset.promoUplift &&
+                sampleServiceTarget === preset.serviceTarget;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  title={preset.shortHint}
+                  onClick={() => {
+                    setSampleBudgetMajor(preset.budgetMajor);
+                    setSampleDelayDays(preset.delayDays);
+                    setSampleDelayedSupplier(preset.delayedSupplier);
+                    setSamplePromoUplift(preset.promoUplift);
+                    setSampleServiceTarget(preset.serviceTarget);
+                    toast({
+                      title: `Applied "${preset.label}"`,
+                      description: preset.shortHint,
+                      tone: 'teal',
+                    });
+                  }}
+                  className={cn(
+                    'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer',
+                    isActive
+                      ? 'bg-[#102A33] text-white border-[#102A33]'
+                      : 'bg-[#FAFDFC] text-[#25434D] border-[#D5E0DD] hover:bg-[#E6F4F2] hover:border-[#B2DDD6]'
+                  )}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            {sampleSimQuery.isFetching && (
+              <span className="ml-auto text-[11px] text-[#006C60] font-medium">
+                Optimizing…
+              </span>
+            )}
+          </div>
         </Card>
       )}
 
@@ -774,40 +916,65 @@ export function PlannerPage({ isSampleMode = false }: { isSampleMode?: boolean }
 
           {/* Unconstrained vs Funded KPI Comparison */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <KpiCard
-              label="Unconstrained ideal spend"
-              tone="blue"
-              value={formatMoneyMinor(plan.totals.unconstrained_cost_minor, plan.currency)}
-              subtext="Total cost to cover 100% of raw needs + MOQs"
-            />
-            <KpiCard
-              label="Funded purchase spend"
-              tone="teal"
-              value={formatMoneyMinor(plan.totals.funded_cost_minor, plan.currency)}
-              subtext={`${plan.totals.funded_lines} funded lines · Budget ${formatMoneyMinor(
-                plan.budget_minor,
-                plan.currency,
-                { nullLabel: 'Uncapped' }
-              )}`}
-            />
-            <KpiCard
-              label="Remaining budget cash"
-              tone="default"
-              value={formatMoneyMinor(plan.totals.remaining_budget_minor, plan.currency, {
-                nullLabel: 'No budget cap',
-              })}
-              subtext={`${plan.totals.deferred_lines} deferred lines`}
-            />
-            <KpiCard
-              label="Urgent & blocked lines"
-              tone={
-                plan.totals.expedite_lines + plan.totals.blocked_missing_cost_lines > 0
-                  ? 'red'
-                  : 'teal'
-              }
-              value={`${plan.totals.expedite_lines} expedite · ${plan.totals.blocked_missing_cost_lines} missing cost`}
-              subtext={`Service target ${(plan.scenario_inputs.service_target * 100).toFixed(0)}%`}
-            />
+            <StaggerItem index={0}>
+              <KpiCard
+                label="Unconstrained ideal spend"
+                tone="blue"
+                value={
+                  <AnimatedNumber
+                    value={plan.totals.unconstrained_cost_minor}
+                    formatter={(v) => formatMoneyMinor(Math.round(v), plan.currency)}
+                  />
+                }
+                subtext="Total cost to cover 100% of raw needs + MOQs"
+              />
+            </StaggerItem>
+            <StaggerItem index={1}>
+              <KpiCard
+                label="Funded purchase spend"
+                tone="teal"
+                value={
+                  <AnimatedNumber
+                    value={plan.totals.funded_cost_minor}
+                    formatter={(v) => formatMoneyMinor(Math.round(v), plan.currency)}
+                  />
+                }
+                subtext={`${plan.totals.funded_lines} funded lines · Budget ${formatMoneyMinor(
+                  plan.budget_minor,
+                  plan.currency,
+                  { nullLabel: 'Uncapped' }
+                )}`}
+              />
+            </StaggerItem>
+            <StaggerItem index={2}>
+              <KpiCard
+                label="Remaining budget cash"
+                tone="default"
+                value={
+                  plan.totals.remaining_budget_minor !== null ? (
+                    <AnimatedNumber
+                      value={plan.totals.remaining_budget_minor}
+                      formatter={(v) => formatMoneyMinor(Math.round(v), plan.currency)}
+                    />
+                  ) : (
+                    'No budget cap'
+                  )
+                }
+                subtext={`${plan.totals.deferred_lines} deferred lines`}
+              />
+            </StaggerItem>
+            <StaggerItem index={3}>
+              <KpiCard
+                label="Urgent & blocked lines"
+                tone={
+                  plan.totals.expedite_lines + plan.totals.blocked_missing_cost_lines > 0
+                    ? 'red'
+                    : 'teal'
+                }
+                value={`${plan.totals.expedite_lines} expedite · ${plan.totals.blocked_missing_cost_lines} missing cost`}
+                subtext={`Service target ${(plan.scenario_inputs.service_target * 100).toFixed(0)}%`}
+              />
+            </StaggerItem>
           </div>
 
           {/* Sample Pinned Baseline Comparison */}
